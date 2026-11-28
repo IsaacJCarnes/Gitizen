@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gitizen: a free desktop Git client</title>
+  <meta name="description" content="Gitizen 1.0 is a free desktop Git client for Windows. A colour-coded commit tree, line-by-line diffs you can edit in place, a conflict editor, and private repositories at no cost.">
+  <link rel="canonical" href="https://www.gitizen.app/">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <meta property="og:title" content="Gitizen">
+  <meta property="og:description" content="A free desktop Git client. Private repositories included.">
+  <meta property="og:image" content="https://www.gitizen.app/icon.png">
+  <meta property="og:url" content="https://www.gitizen.app/">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./"><img src="icon.png" alt="" width="32" height="32"> Gitizen</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="https://github.com/IsaacJCarnes/Gitizen">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="download" id="download">
+      <div class="wrap">
+        <img class="hero-icon" src="icon.png" alt="Gitizen icon" width="96" height="96">
+        <p class="release-tag">Gitizen 1.0 is here</p>
+        <h1>Git, without the guesswork.</h1>
+        <p class="lead">A desktop Git client that shows your whole history as a tree, lets you fix a file right inside its diff, and works with private repositories. Free, with no account tiers.</p>
+
+        <div class="buttons">
+          <a class="btn primary" id="dl-primary" href="https://github.com/IsaacJCarnes/Gitizen/releases/download/v1.0.0/Gitizen_1.0.0_x64-setup.exe">Download for Windows<small id="dl-version">v1.0.0 · 64-bit installer</small></a>
+        </div>
+        <p class="others">
+          Windows 10 and 11, 64-bit. Needs <a href="https://git-scm.com/downloads">Git</a> installed.
+          · <a id="dl-notes" href="https://github.com/IsaacJCarnes/Gitizen/releases/latest">Release notes</a>
+        </p>
+        <p class="platforms" id="dl-platforms">macOS and Linux builds aren't offered yet. They're coming once they've been tested.</p>
+        <p class="status">The installer isn't code-signed yet, so Windows may show a SmartScreen warning. Click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+      </div>
+    </section>
+
+    <section class="spotlight" id="features">
+      <div class="wrap spot">
+        <div class="spot-text">
+          <p class="kicker">Diffs</p>
+          <h2>See the change. Fix it right there.</h2>
+          <p>Every diff shows old and new line numbers, in one column or side by side. Tick a single line to stage it, or a whole group of changes at once.</p>
+          <p>Spot a typo? Press <strong>Edit</strong> and the file opens in an editor in the same window. Save with Ctrl+S and you're back on the updated diff, with your line endings kept as they were.</p>
+          <ul class="ticks">
+            <li>Stage, unstage or discard single lines</li>
+            <li>Unified or split layout, hide whitespace</li>
+            <li>Swipe and fade between two versions of an image</li>
+          </ul>
+        </div>
+
+        <figure class="mock" aria-label="Illustration of Gitizen's diff view">
+          <div class="mock-bar">
+            <span class="mock-path">src/greeting.ts</span>
+            <span class="mock-where">Uncommitted</span>
+            <span class="mock-seg"><b>Unified</b><i>Split</i></span>
+            <span class="mock-btn">Edit</span>
+          </div>
+          <div class="diff">
+            <div class="row hunk"><span class="ln"></span><span class="ln"></span><span class="cb"></span><code>@@ -4,5 +4,6 @@ export function greet(</code></div>
+            <div class="row"><span class="ln">4</span><span class="ln">4</span><span class="cb"></span><code>  const name = user.name;</code></div>
+            <div class="row del"><span class="ln">5</span><span class="ln"></span><span class="cb on"></span><code>- return "Helo, " + name;</code></div>
+            <div class="row add"><span class="ln"></span><span class="ln">5</span><span class="cb on"></span><code>+ const time = partOfDay();</code></div>
+            <div class="row add"><span class="ln"></span><span class="ln">6</span><span class="cb"></span><code>+ return `Good ${time}, ${name}`;</code></div>
+            <div class="row"><span class="ln">6</span><span class="ln">7</span><span class="cb"></span><code>}</code></div>
+          </div>
+          <div class="editor">
+            <div class="editor-bar"><span>Editing src/greeting.ts</span><span class="mock-btn solid">Save</span><span class="mock-btn">Cancel</span></div>
+            <pre><code>  const time = partOfDay();
+  return `Good ${time}, ${name}!`<span class="caret"></span></code></pre>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="spotlight alt">
+      <div class="wrap spot reverse">
+        <div class="spot-text">
+          <p class="kicker">History</p>
+          <h2>Your whole project, as a tree.</h2>
+          <p>Every branch, remote branch, tag and stash sits in one commit tree. Main always runs straight down the first lane, and each branch gets a colour of its own that it keeps even after it's merged.</p>
+          <p>Right-click any commit to branch, tag, cherry-pick, revert, squash or reset. Select a few commits and see all of their changes as one.</p>
+          <ul class="ticks">
+            <li>Uncommitted changes and stashes shown in place</li>
+            <li>Double-click a branch to check it out</li>
+            <li>Merge, rebase or squash from a branch's menu</li>
+          </ul>
+        </div>
+
+        <figure class="mock tree" aria-label="Illustration of Gitizen's commit tree">
+          <svg class="graph" viewBox="0 0 96 272" width="96" height="272" aria-hidden="true">
+            <!-- lane lines -->
+            <line x1="20" y1="17" x2="20" y2="51" class="l0 dash"/>
+            <line x1="20" y1="51" x2="20" y2="255" class="l0"/>
+            <path d="M20 51 C20 68 44 68 44 85 L44 187 C44 204 20 204 20 221" class="l1"/>
+            <path d="M68 187 L68 221 C68 238 20 238 20 255" class="l2"/>
+            <line x1="68" y1="119" x2="68" y2="187" class="l2 dash"/>
+            <!-- nodes -->
+            <circle cx="20" cy="17" r="6" class="n0 open"/>
+            <circle cx="20" cy="51" r="6" class="n0"/>
+            <circle cx="44" cy="85" r="6" class="n1"/>
+            <circle cx="68" cy="119" r="6" class="n2 open"/>
+            <circle cx="44" cy="153" r="6" class="n1"/>
+            <circle cx="68" cy="187" r="6" class="n2"/>
+            <circle cx="20" cy="221" r="6" class="n0"/>
+            <circle cx="20" cy="255" r="6" class="n0"/>
+          </svg>
+          <ol class="commits">
+            <li class="muted">Uncommitted changes</li>
+            <li><span class="badge c0 head">main</span>Merge branch 'image-diffs'</li>
+            <li><span class="badge c1">image-diffs</span>Add swipe and fade modes</li>
+            <li class="muted"><span class="badge c2 dashed">Stash on sidebar</span>WIP drag handle</li>
+            <li>Add image diff viewer</li>
+            <li><span class="badge c2">sidebar</span>Make the sidebar resizable</li>
+            <li>Keep branch colours after merge</li>
+            <li><span class="badge tag">v0.9</span>Wrap long ref badges</li>
+          </ol>
+        </figure>
+      </div>
+    </section>
+
+    <section class="free" id="free">
+      <div class="wrap">
+        <p class="kicker">Pricing</p>
+        <h2>Free. Private repositories included.</h2>
+        <p class="lead">There's no subscription, no trial and no paid plan. Nothing is locked away. Your private repositories work exactly like public ones.</p>
+        <div class="free-grid">
+          <div>
+            <h3>$0, for everything</h3>
+            <p>Every feature on this page is in the download. You don't need a license key or an account with us.</p>
+          </div>
+          <div>
+            <h3>Private repos, no catch</h3>
+            <p>Sign in to GitHub once, then clone, publish, pull and push your private repositories the same way you do public ones.</p>
+          </div>
+          <div>
+            <h3>Your code stays yours</h3>
+            <p>Gitizen runs the Git already on your computer and talks to GitHub directly. Your sign-in stays in your system's credential store.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="wrap">
+        <h2>Built for developers</h2>
+        <div class="grid">
+          <article>
+            <h3>Conflict editor</h3>
+            <p>Merges, rebases, cherry-picks, reverts, pulls and stashes that stop on conflicts open a side-by-side editor. Pick lines, edit by hand, or hand the file to your merge tool.</p>
+          </article>
+          <article>
+            <h3>GitHub built in</h3>
+            <p>Clone from your repository list, publish a new repository in one step, and fetch in the background so ahead and behind stay current.</p>
+          </article>
+          <article>
+            <h3>Rewrite safely</h3>
+            <p>Amend, undo and squash only touch history nobody else has seen, so the remote never ends up pointing at replaced commits.</p>
+          </article>
+          <article>
+            <h3>A stash per branch</h3>
+            <p>Switching branches asks whether to leave your changes behind or bring them along, and the stash waits on its own branch.</p>
+          </article>
+          <article>
+            <h3>Always up to date</h3>
+            <p>Gitizen watches your repository and refreshes by itself, whether a change came from Gitizen, your editor or the terminal.</p>
+          </article>
+          <article>
+            <h3>Bring your own AI</h3>
+            <p>Point Gitizen at any command line AI tool to write commit messages or suggest conflict resolutions for you to review.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Gitizen is free.</span>
+      <a href="https://github.com/IsaacJCarnes/Gitizen">Source on GitHub</a>
+      <a href="https://github.com/IsaacJCarnes/Gitizen/issues">Report an issue</a>
+    </div>
+  </footer>
+
+  <script src="download.js" defer></script>
+</body>
+</html>
