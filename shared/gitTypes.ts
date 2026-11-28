@@ -2,8 +2,8 @@
  * Data shapes passed between the Rust backend and the UI.
  *
  * They are generated from the Rust types (by ts-rs, into `shared/generated/`)
- * whenever the Rust tests run: change the Rust type, run `cargo test` and
- * keep the regenerated file with it. Never edit the generated files.
+ * whenever the Rust tests or `npm run types` run (every build does this).
+ * They are not committed. Never edit the generated files.
  */
 export type { BranchStash } from "./generated/BranchStash";
 export type { ChangesOnSwitch } from "./generated/ChangesOnSwitch";

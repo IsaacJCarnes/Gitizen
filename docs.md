@@ -154,13 +154,13 @@ Right-click any commit in the history for:
 shared/                  Types shared by the UI and mirrored by the Rust backend
   gitTypes.ts            Data types returned by git commands (commits, status, refs, files, conflicts, stash),
                          re-exported from generated/
-  generated/             TypeScript types generated from the Rust ones by ts-rs (never edit; `cargo test` rewrites them)
+  generated/             TypeScript types generated from the Rust ones by ts-rs (not committed; never edit; `npm run types` or `cargo test` rewrites them)
   ipc.ts                 Tauri command names and the GitizenApi contract
 
 src-tauri/               Rust backend (Tauri 2)
   tauri.conf.json        Window, dev server and bundle settings
   capabilities/          Permissions granted to the window
-  icons/                 App icons, generated from app-icon.png with `npm run tauri icon`
+  icons/                 App icons, generated from app-icon.png with `npm run icons`
   src/
     main.rs, lib.rs      App entry point: builds the window, registers commands
     open.rs              Opening (picker or path), creating (`git init`) and closing the repository
@@ -242,7 +242,7 @@ src/                     UI (React)
 ## Conventions
 - Each component lives next to its own CSS file, grouped in a folder by the area of the screen it belongs to.
 - CSS never names a colour directly: it reads the variables in `src/styles/theme.css` (add one there if nothing fits), and reuses the shared classes in `global.css` (`.popover`, `.button-group`, `.spinner`, `.hint`, and `.modal-form` with `.field-row` and `.modal-check` in ActionModal.css) instead of restyling them.
-- Anything the backend sends or receives is a Rust type deriving `ts_rs::TS` with `#[ts(export)]` (in `src-tauri/src/git/types.rs` or next to the command in its module). Running the Rust tests writes its TypeScript to `shared/generated/` (`.cargo/config.toml` points ts-rs there); re-export it from `shared/gitTypes.ts` (or `shared/ipc.ts`) and keep the generated file with the change. A new git operation gets a name in `Command` (`shared/ipc.ts`), a method in `GitizenApi`, a call in `src/api/gitizen.ts` (TypeScript checks it matches `GitizenApi`), and a `#[tauri::command]` in one of the backend modules, registered in `lib.rs`.
+- Anything the backend sends or receives is a Rust type deriving `ts_rs::TS` with `#[ts(export)]` (in `src-tauri/src/git/types.rs` or next to the command in its module). Running the Rust tests writes its TypeScript to `shared/generated/` (`.cargo/config.toml` points ts-rs there); re-export it from `shared/gitTypes.ts` (or `shared/ipc.ts`). The generated files are not committed: `npm run types` (also run by every build) recreates them. A new git operation gets a name in `Command` (`shared/ipc.ts`), a method in `GitizenApi`, a call in `src/api/gitizen.ts` (TypeScript checks it matches `GitizenApi`), and a `#[tauri::command]` in one of the backend modules, registered in `lib.rs`.
 - A backend command is a thin `async` wrapper that gets the open repository and calls a plain `*_in(dir, …)` function, which is what the Rust tests call. Slow commands (network, AI, an external merge tool) run through `util::blocking` so other commands keep answering.
 - Commands reject with git's message as a plain string. The exception is opening a repository, which rejects with an `OpenRepositoryError` object (`{ kind: "notARepository", path, message }` or `{ kind: "failed", message }`, `OpenError` in Rust) so the UI can offer to create one. `useGitOperations` normalises every failure into that shape for the error modal.
 - Actions in `useGitOperations` resolve to true or false and never reject: on failure the error modal already shows git's message. Each one refreshes the git state after it runs (and only once: see `useAutoRefresh`).
@@ -258,8 +258,12 @@ src/                     UI (React)
 - Optional: any command line AI tool that reads stdin (e.g. `claude -p`) for AI commit messages and conflict resolving.
 
 ## Scripts
-- `npm run app:dev`: start Vite and the Tauri app in development mode
-- `npm run app:build`: type-check, bundle and package an installer with Tauri
-- `npm run dev` / `npm run build`: the UI alone (Tauri runs these itself)
+- `npm run setup`: first-time setup: installs packages and generates `shared/generated/`
+- `npm run app:dev`: generate the types, then start Vite and the Tauri app in development mode
+- `npm run app:build`: generate the types, type-check, bundle and package an installer with Tauri
+- `npm test`: Rust unit tests (which also regenerate `shared/generated/`), then a TypeScript type-check and ESLint
+- `npm run types`: regenerate `shared/generated/` only (runs just the ts-rs export tests)
+- `npm run icons`: regenerate `src-tauri/icons/` from `app-icon.png` after changing the artwork
+- `npm run dev` / `npm run build`: the UI alone (Tauri runs these itself; `build` regenerates the types first)
 - `npm run lint`: ESLint with zero warnings allowed
-- `cargo test --manifest-path src-tauri/Cargo.toml`: Rust unit tests; also regenerates `shared/generated/`
+- `npm run tauri -- <command>`: any other Tauri CLI command

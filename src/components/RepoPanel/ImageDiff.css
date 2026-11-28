@@ -97,7 +97,7 @@
   height: 100%;
   object-position: left top;
 }
-
+/*
 .image-swipe-line {
   position: absolute;
   top: 0;
@@ -107,6 +107,7 @@
   background: var(--accent);
   pointer-events: none;
 }
+*/
 
 .image-stack-labels {
   display: flex;

@@ -130,7 +130,7 @@ export default function ImageDiff({
       <div className="image-frame image-stack">
         <img src={old} alt={`${path} before`} onLoad={measure(setOldSize)} style={bottomStyle}/>
         <img className="image-top" src={next} alt={`${path} after`} style={topStyle} onLoad={measure(setNewSize)} />
-        {mode === "swipe" && <span className="image-swipe-line" style={{ left: `${position}%` }} />}
+        {/*{mode === "swipe" && <span className="image-swipe-line" style={{ left: `${position}%` }} />}*/}
       </div>
       <input
         className="image-slider"
