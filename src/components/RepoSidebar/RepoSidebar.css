@@ -4,6 +4,7 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
+  scrollbar-width: thin;
 }
 
 .repo-sidebar > h2 {
@@ -22,6 +23,12 @@
   font-weight: 400;
 }
 
+.file-change {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+}
+
 .file-change-list {
-  overflow-y: auto;
+  overflow-x: hidden;
 }

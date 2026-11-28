@@ -1,4 +1,5 @@
 .repo-panel {
   overflow: auto;
   min-height: 0;
+  scrollbar-width: thin;
 }

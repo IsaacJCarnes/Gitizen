@@ -4,6 +4,7 @@ import type { CommitFile } from "../../../shared/gitTypes";
 import FileListItem from "../common/FileListItem";
 import CommitSummary from "./CommitSummary";
 import SelectionSummary from "./SelectionSummary";
+import ExpandView from "../common/ExpandView";
 
 /**
  * Sidebar content when a commit is selected in the history: the commit's
@@ -13,8 +14,13 @@ import SelectionSummary from "./SelectionSummary";
  */
 export default function CommitFileList(): React.JSX.Element | null {
   const { setView } = useAppContext();
-  const { selectedCommit, selectionBase, commitFiles, selectedCommitFile, setSelectedCommitFile } =
-    useGitOperationsContext();
+  const {
+    selectedCommit,
+    selectionBase,
+    commitFiles,
+    selectedCommitFile,
+    setSelectedCommitFile,
+  } = useGitOperationsContext();
 
   if (!selectedCommit) return null;
 
@@ -25,20 +31,30 @@ export default function CommitFileList(): React.JSX.Element | null {
 
   return (
     <>
-      {selectionBase ? <SelectionSummary /> : <CommitSummary commit={selectedCommit} />}
-      <h2>Changed files ({commitFiles.length})</h2>
-      <ul className="file-change-list">
-        {commitFiles.map((file) => (
-          <FileListItem
-            key={file.path}
-            path={file.path}
-            code={file.code}
-            title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
-            selected={selectedCommitFile?.path === file.path}
-            onSelect={() => open(file)}
-          />
-        ))}
-      </ul>
+      {selectionBase ? (
+        <SelectionSummary />
+      ) : (
+        <CommitSummary commit={selectedCommit} />
+      )}
+      <ExpandView
+        name="file-change"
+        title={`Changed files (${commitFiles.length})`}
+      >
+        <ul className="file-change-list">
+          {commitFiles.map((file) => (
+            <FileListItem
+              key={file.path}
+              path={file.path}
+              code={file.code}
+              title={
+                file.oldPath ? `${file.oldPath} → ${file.path}` : file.path
+              }
+              selected={selectedCommitFile?.path === file.path}
+              onSelect={() => open(file)}
+            />
+          ))}
+        </ul>
+      </ExpandView>
     </>
   );
 }

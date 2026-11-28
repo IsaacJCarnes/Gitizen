@@ -1,0 +1,28 @@
+/* The subject, with the collapse arrow to its left. */
+.expand-title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.expand-toggle {
+  display: contents;
+  flex: none;
+  width: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--mute);
+  line-height: 1;
+}
+
+.expand-toggle:hover {
+  color: var(--ink);
+}
+
+.expand-title h2 {
+  color: var(--mute);
+  font-weight: 600;
+  font-size: 13px;
+  text-align: left;
+}
