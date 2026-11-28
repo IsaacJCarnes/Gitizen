@@ -38,6 +38,7 @@ pub enum SavedCommand {
 }
 
 impl Settings {
+    /// The field holding command line `which`.
     fn command_mut(&mut self, which: SavedCommand) -> &mut String {
         match which {
             SavedCommand::AiCommit => &mut self.ai_commit_command,
@@ -46,6 +47,7 @@ impl Settings {
         }
     }
 
+    /// Takes command line `which` out of the settings ("" when not set).
     pub(crate) fn command(mut self, which: SavedCommand) -> String {
         std::mem::take(self.command_mut(which))
     }

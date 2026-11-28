@@ -350,6 +350,13 @@ export function useGitOperations({
   // since 1970): each shows every change made before then, so the file
   // watcher's report of one is skipped (see `useAutoRefresh`).
   const refreshStarted = useRef<RefreshTimes>({ full: 0, working: 0 });
+  // Refreshes can overlap (an action's own and the file watcher's), and a
+  // slow one may answer after a later one. Each takes a number as it
+  // starts; one older than what is already shown is dropped, so the window
+  // never goes back to an earlier state (or to a repository closed since).
+  const refreshCount = useRef(0);
+  const shownFull = useRef(0);
+  const shownWorking = useRef(0);
   // Fills the commit form with git's prepared message; set once the commit
   // form exists below, since `refresh` (defined first) needs it.
   const prepareMessageRef = useRef<((message: string) => void) | null>(null);
@@ -400,8 +407,11 @@ export function useGitOperations({
   /** Reloads everything shown about the repository, in one backend call. */
   const refresh = useCallback(async (): Promise<void> => {
     refreshStarted.current.full = Date.now();
+    const number = ++refreshCount.current;
     try {
       const next = await gitizen.repositoryState();
+      if (number < shownFull.current) return;
+      shownFull.current = number;
       setRewritable(next.rewritable);
       // The current branch's stash first, so it sits next to the commits.
       setStashes(
@@ -412,9 +422,13 @@ export function useGitOperations({
       setCommits(next.commits);
       setBranches(next.branches);
       setRemotes(next.remotes);
-      showWorking(next);
+      // A working-state refresh that started later may be shown already.
+      if (number > shownWorking.current) {
+        shownWorking.current = number;
+        showWorking(next);
+      }
     } catch (refreshError) {
-      await refreshFailed(refreshError);
+      if (number >= shownFull.current) await refreshFailed(refreshError);
     }
   }, [showWorking, refreshFailed]);
 
@@ -424,10 +438,14 @@ export function useGitOperations({
    */
   const refreshWorking = useCallback(async (): Promise<void> => {
     refreshStarted.current.working = Date.now();
+    const number = ++refreshCount.current;
     try {
-      showWorking(await gitizen.workingState());
+      const next = await gitizen.workingState();
+      if (number < shownWorking.current) return;
+      shownWorking.current = number;
+      showWorking(next);
     } catch (refreshError) {
-      await refreshFailed(refreshError);
+      if (number >= shownWorking.current) await refreshFailed(refreshError);
     }
   }, [showWorking, refreshFailed]);
 
@@ -484,6 +502,8 @@ export function useGitOperations({
    */
   const showRepository = useCallback(
     async (directory: string): Promise<void> => {
+      // Refreshes still running may answer for the previous repository.
+      shownFull.current = shownWorking.current = ++refreshCount.current;
       resetForm(directory);
       setRepo(directory);
       lastOperation.current = null;
@@ -502,6 +522,8 @@ export function useGitOperations({
 
   const closeRepository = useCallback(
     async (reason?: string): Promise<void> => {
+      // Refreshes still running answer for the closed repository: drop them.
+      shownFull.current = shownWorking.current = ++refreshCount.current;
       setRepo(null);
       setStatus(null);
       statusRef.current = null;

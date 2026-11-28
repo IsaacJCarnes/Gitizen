@@ -38,6 +38,7 @@ pub async fn image_versions(
     image_versions_in(&repo.require()?, &path, old_path.as_deref(), hash.as_deref(), stash == Some(true))
 }
 
+/// `image_versions` in the repository at `dir`.
 fn image_versions_in(
     dir: &Path,
     path: &str,

@@ -19,6 +19,7 @@ pub async fn discard_files(repo: Repo<'_>, paths: Vec<String>) -> Result<(), Str
     discard_files_in(&repo.require()?, &paths)
 }
 
+/// `discard_files` in the repository at `dir`.
 pub(crate) fn discard_files_in(dir: &Path, paths: &[String]) -> Result<(), String> {
     let (mut committed, mut new) = (Vec::new(), Vec::new());
     for (path, in_head) in paths.iter().zip(in_head(dir, paths)) {
@@ -80,6 +81,7 @@ pub async fn discard_lines(
     discard_lines_in(&repo.require()?, &path, &diff, &lines)
 }
 
+/// `discard_lines` in the repository at `dir`.
 fn discard_lines_in(dir: &Path, path: &str, diff: &str, lines: &[usize]) -> Result<(), String> {
     let combined = combined_diff(dir, path, None)?;
     let current = &combined.diff;

@@ -13,6 +13,7 @@ export default function StashConflictModal(): React.JSX.Element | null {
   const branch = status?.branch ?? "this branch";
   const files = conflicts.files.map((file) => file.path);
 
+  /** Undoes the stopped stash operation and closes the warning. */
   const cancel = (): void => {
     dismissStashConflict();
     void abortOperation();

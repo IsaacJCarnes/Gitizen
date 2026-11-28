@@ -56,6 +56,7 @@ export default function PublishModal({
         <label className="inline">
           <input
             type="radio"
+            name="publish-mode"
             checked={mode === "github"}
             onChange={() => setMode("github")}
           />
@@ -64,6 +65,7 @@ export default function PublishModal({
         <label className="inline">
           <input
             type="radio"
+            name="publish-mode"
             checked={mode === "existing"}
             onChange={() => setMode("existing")}
           />

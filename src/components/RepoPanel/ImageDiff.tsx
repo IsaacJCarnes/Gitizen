@@ -70,6 +70,7 @@ export default function ImageDiff({
     (set: (size: Size) => void) =>
     (event: React.SyntheticEvent<HTMLImageElement>): void =>
       set({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+  /** "width × height", or "" until the image has loaded. */
   const sizeLabel = (size: Size): string => (size ? `${size.width} × ${size.height}` : "");
 
   // Only one side exists (added or deleted): nothing to compare.

@@ -2,7 +2,7 @@ import type { GitRef } from "../../../shared/gitTypes";
 
 interface RefBadgeProps {
   gitRef: GitRef;
-  /** Lane colour of the commit the ref points at. */
+  /** Border colour: a branch's own lane colour (see `branchColors`), else its commit's. */
   color: string;
   /** Set for a local branch that isn't checked out: double-clicking checks it out. */
   onCheckout?: () => void;

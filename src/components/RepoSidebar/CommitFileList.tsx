@@ -24,6 +24,7 @@ export default function CommitFileList(): React.JSX.Element | null {
 
   if (!selectedCommit) return null;
 
+  /** Shows `file`'s diff in the main panel. */
   const open = (file: CommitFile): void => {
     setSelectedCommitFile(file);
     setView("diff");

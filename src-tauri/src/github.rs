@@ -42,10 +42,12 @@ pub struct GitHubSession(Arc<Mutex<Option<Session>>>);
 pub type GitHub<'a> = tauri::State<'a, GitHubSession>;
 
 impl GitHubSession {
+    /// The cached session, if any, without asking the credential helper.
     fn current(&self) -> Option<Session> {
         self.0.lock().ok()?.clone()
     }
 
+    /// Replaces the cached session (None forgets it).
     fn set(&self, session: Option<Session>) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = session;
@@ -92,6 +94,9 @@ pub async fn github_sign_in(github: GitHub<'_>) -> Result<GitHubAccount, String>
     Ok(session.account)
 }
 
+/// Asks the credential helper for a GitHub sign-in (showing its window if
+/// it has none) and checks it with GitHub, asking once more if GitHub
+/// rejects a saved one.
 fn sign_in_interactively() -> Result<Session, String> {
     let not_signed_in = |error: String| {
         format!(
@@ -124,6 +129,11 @@ pub async fn github_sign_in_with_token(github: GitHub<'_>, token: String) -> Res
     let token = token.trim().to_string();
     if token.is_empty() {
         return Err("Paste a personal access token.".into());
+    }
+    // A line break would add lines of its own to what the credential helper
+    // is told when the token is saved.
+    if token.contains(char::is_whitespace) {
+        return Err("A personal access token has no spaces or line breaks.".into());
     }
     let session = blocking(move || {
         let account = fetch_account(&token).map_err(String::from)?;
@@ -211,6 +221,7 @@ impl From<ApiError> for String {
     }
 }
 
+/// A GitHub REST API request for `path`, authorised with `token`.
 fn request(method: &str, path: &str, token: &str) -> ureq::Request {
     ureq::request(method, &format!("https://api.github.com{path}"))
         .set("Authorization", &format!("Bearer {token}"))
@@ -219,6 +230,8 @@ fn request(method: &str, path: &str, token: &str) -> ureq::Request {
         .set("User-Agent", "Gitizen")
 }
 
+/// The JSON answer of a finished request, or why it failed (a 401 is
+/// `ApiError::Unauthorized`).
 fn into_json(result: Result<ureq::Response, ureq::Error>) -> Result<Value, ApiError> {
     match result {
         Ok(response) => response
@@ -260,11 +273,14 @@ pub(crate) fn post(token: &str, path: &str, body: Value) -> Result<Value, ApiErr
     into_json(request("POST", path, token).send_json(body))
 }
 
+/// The account `token` belongs to, from GitHub's `/user`.
 fn fetch_account(token: &str) -> Result<GitHubAccount, ApiError> {
     account_from(&get(token, "/user")?)
         .ok_or_else(|| ApiError::Other("GitHub didn't say who is signed in.".into()))
 }
 
+/// The account fields the UI shows, from GitHub's `/user` answer; None
+/// without a login.
 fn account_from(user: &Value) -> Option<GitHubAccount> {
     Some(GitHubAccount {
         login: user["login"].as_str()?.to_string(),

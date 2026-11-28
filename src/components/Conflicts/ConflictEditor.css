@@ -77,6 +77,11 @@
   font-size: 12px;
 }
 
+/* Full width in a scrolling box: an outline outside it would be clipped. */
+.conflict-fold:focus-visible {
+  outline-offset: -2px;
+}
+
 .conflict-block {
   display: grid;
   grid-template-columns: 1fr 1fr;

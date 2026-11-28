@@ -6,7 +6,8 @@
   width: 100%;
   /* Shift+click selects commits, not the text in between. */
   user-select: none;
-  height: 32px;
+  /* ROW_HEIGHT in CommitGraphCell.tsx; rows grow when their badges wrap. */
+  min-height: 32px;
   display: flex;
   align-items: center;
   text-align: left;
@@ -20,12 +21,22 @@
   background: var(--hover);
 }
 
+/* The rows span the scrolling panel edge to edge, so an outline drawn
+   outside them would be cut off: draw it just inside instead. */
+.commit-graph button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Badges that don't fit on one line wrap onto more, and the row grows to
+   hold them (the graph stretches to match, see CommitGraphCell). */
 .commit-graph .refs {
   flex: 0 0 200px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 4px;
-  padding: 0 8px;
+  padding: 4px 8px;
   overflow: hidden;
 }
 
@@ -58,12 +69,28 @@
   border-left-style: solid;
 }
 
+/* The node's band in the middle, with bands above and below that stretch
+   to the row's height. */
 .commit-graph .graph {
   flex-shrink: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+
+.commit-graph .graph svg {
+  display: block;
+  flex: none;
   overflow: visible;
 }
 
-.commit-graph .graph path {
+.commit-graph .graph .graph-extension {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.commit-graph .graph path,
+.commit-graph .graph line {
   fill: none;
   stroke-width: 2;
 }

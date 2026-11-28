@@ -97,15 +97,20 @@ pub async fn working_state(repo: Repo<'_>) -> Result<WorkingState, String> {
     working_in(&repo.require()?)
 }
 
+/// `working_state` for the repository at `dir`.
 pub(crate) fn working_in(dir: &Path) -> Result<WorkingState, String> {
     Ok(working_from(dir, &status_output(dir)?))
 }
 
+/// Everything the window shows about the open repository (see
+/// `RepositoryState`), for one refresh.
 #[tauri::command]
 pub async fn repository_state(repo: Repo<'_>) -> Result<RepositoryState, String> {
     state_in(&repo.require()?)
 }
 
+/// `repository_state` for the repository at `dir`: `git status` on this
+/// thread while the history, branches, stashes and remotes load on others.
 pub(crate) fn state_in(dir: &Path) -> Result<RepositoryState, String> {
     std::thread::scope(|scope| {
         let commits = scope.spawn(|| log_in(dir));

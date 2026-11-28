@@ -58,6 +58,8 @@ pub async fn github_repositories(github: GitHub<'_>) -> Result<Vec<GitHubReposit
     .await
 }
 
+/// A listed repository from one item of GitHub's `/user/repos` answer, or
+/// None if a field it needs is missing.
 fn repository_from(item: &serde_json::Value) -> Option<GitHubRepository> {
     let text = |key: &str| item[key].as_str().map(str::to_string);
     Some(GitHubRepository {
@@ -88,10 +90,12 @@ pub async fn clone_repository(
     name: String,
 ) -> Result<String, String> {
     let destination = blocking(move || clone_in(url.trim(), Path::new(parent.trim()), name.trim())).await?;
-    repo.open(destination.clone())?;
-    Ok(destination.to_string_lossy().into_owned())
+    let root = repo.open(destination)?;
+    Ok(root.to_string_lossy().into_owned())
 }
 
+/// Checks the inputs and clones `url` into `parent`/`name`, returning the
+/// new folder. Refuses a destination that exists and isn't empty.
 fn clone_in(url: &str, parent: &Path, name: &str) -> Result<PathBuf, String> {
     if url.is_empty() || url.starts_with('-') {
         return Err("Enter the URL of the repository to clone.".into());

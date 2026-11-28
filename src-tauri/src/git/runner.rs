@@ -52,11 +52,19 @@ pub(crate) fn run_command_with_input(mut command: Command, input: &str) -> Resul
         .stderr(Stdio::piped())
         .spawn()
         .map_err(could_not_run)?;
-    // Dropping stdin after writing closes it, so git sees the end of input.
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input.as_bytes()).map_err(|error| error.to_string())?;
-    }
-    into_result(child.wait_with_output().map_err(could_not_run)?)
+    let stdin = child.stdin.take();
+    let output = std::thread::scope(|scope| {
+        // Input is written on its own thread while the output is read here.
+        // Writing it all first could hang: a command that answers each line
+        // as it reads it (`cat-file --batch-check`) fills its output pipe and
+        // waits for it to be read while we wait for it to read the rest.
+        // Dropping stdin at the end closes it, so git sees the end of input.
+        // A write error means the command exited early; its own exit status
+        // and message say why.
+        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input.as_bytes())));
+        child.wait_with_output()
+    });
+    into_result(output.map_err(could_not_run)?)
 }
 
 /// A `git` command in `dir` that never prompts or opens an editor, for
@@ -103,6 +111,8 @@ fn git_program() -> &'static GitProgram {
     PROGRAM.get_or_init(|| real_git().unwrap_or(GitProgram { program: PathBuf::from("git"), path: None }))
 }
 
+/// The real git behind Git for Windows' launcher, with the PATH it needs
+/// (see `git_program`); None when it can't be found, or off Windows.
 #[cfg(windows)]
 fn real_git() -> Option<GitProgram> {
     let mut command = Command::new("git");
@@ -121,11 +131,14 @@ fn real_git() -> Option<GitProgram> {
     Some(GitProgram { program, path: std::env::join_paths(folders).ok() })
 }
 
+/// The real git behind Git for Windows' launcher, with the PATH it needs
+/// (see `git_program`); None when it can't be found, or off Windows.
 #[cfg(not(windows))]
 fn real_git() -> Option<GitProgram> {
     None
 }
 
+/// The message for a git that couldn't be started at all.
 fn could_not_run(error: std::io::Error) -> String {
     format!("Could not run git (is it installed and on PATH?): {error}")
 }
@@ -151,6 +164,7 @@ pub(crate) fn hide_console_window(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
 }
 
+/// Does nothing off Windows, where no console window opens.
 #[cfg(not(windows))]
 pub(crate) fn hide_console_window(command: &mut Command) -> &mut Command {
     command

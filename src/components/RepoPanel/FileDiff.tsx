@@ -66,7 +66,7 @@ export default function FileDiff(): React.JSX.Element {
   // Whether the image has both an old and a new version to compare; an
   // added or deleted one has nothing to switch between.
   const [comparable, setComparable] = useState(false);
-  useEffect(() => setComparable(false), [path, selectedCommit, stashFile]);
+  useEffect(() => setComparable(false), [path, selectedCommit?.hash, stashFile]);
   const shownDiff = selectedCommit ? commitDiff : stashFile ? stashDiff : diff;
   let source = selectedCommit ? shortHash(selectedCommit.hash) : stashFile ? "Stash" : "Uncommitted";
   if (selectedCommit && selectionBase) source = `${shortHash(selectionBase.hash)} … ${source}`;
@@ -79,13 +79,14 @@ export default function FileDiff(): React.JSX.Element {
   const [editing, setEditing] = useState<{ path: string; text: string } | null>(null);
   useEffect(() => loadOrReset(path ? gitizen.canEditFile(path) : null, setEditable, false), [path, status]);
   // Picking another file (or commit) leaves the editor without saving.
-  useEffect(() => setEditing(null), [path, selectedCommit, stashFile]);
+  useEffect(() => setEditing(null), [path, selectedCommit?.hash, stashFile]);
   const editingPath = editing?.path === path ? editing : null;
   // An older commit's file is edited as it is now, in the working directory.
   const atHead = stashFile
     ? false
     : !selectedCommit || selectedCommit.refs.some((ref) => ref.current);
 
+  /** Loads the working-tree file into the editor. */
   const startEditing = (): void => {
     if (!path) return;
     gitizen.workingFile(path).then((text) => setEditing({ path, text }), reportError);
@@ -123,6 +124,10 @@ export default function FileDiff(): React.JSX.Element {
     });
   };
 
+  /**
+   * Menu entries for changed `line`: discard it, or its whole `group` of
+   * changed lines.
+   */
   const lineMenuEntries = (line: number, group: number[]): MenuEntry[] => {
     // Discarding maps the lines back onto the file, like staging them.
     const disabled = settings.hideWhitespace || applying;

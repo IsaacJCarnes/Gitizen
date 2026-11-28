@@ -41,6 +41,11 @@
   background: transparent;
 }
 
+/* The list scrolls, which would clip an outline drawn outside a button. */
+.repo-switcher-menu button:focus-visible {
+  outline-offset: -2px;
+}
+
 .repo-switcher-item {
   flex: 1;
   min-width: 0;

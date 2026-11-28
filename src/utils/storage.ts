@@ -11,6 +11,7 @@ export function readStorage(key: string): string | null {
   }
 }
 
+/** Saves `value` under `key`, quietly doing nothing if storage refuses it. */
 export function writeStorage(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);

@@ -1,7 +1,8 @@
 import "./RepoSwitcher.css";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useAppContext } from "../../context/AppContext";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
+import { useDismiss } from "../../hooks/useDismiss";
 import { baseName } from "../../utils/format";
 import CloneModal from "../Clone/CloneModal";
 
@@ -19,22 +20,9 @@ export default function RepoSwitcher(): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Close on a click outside the dropdown or on Escape.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismiss(open, rootRef, setOpen);
 
+  /** Closes the dropdown and opens the repository at `path`. */
   const switchTo = (path: string): void => {
     setOpen(false);
     if (path !== repo) void openRepositoryAt(path);
@@ -50,6 +38,7 @@ export default function RepoSwitcher(): React.JSX.Element {
     }
   };
 
+  /** Closes the dropdown and shows the folder picker to open a repository. */
   const addNew = (): void => {
     setOpen(false);
     void openRepository();

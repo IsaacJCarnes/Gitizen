@@ -57,6 +57,7 @@ export function useCommitSelection({
   const selectCommit = useCallback(
     (commit: GitCommit | null, how: SelectHow = "only"): void => {
       const order = commitsRef.current;
+      /** Where `hash` is in the history (-1 if it isn't). */
       const position = (hash: string): number => order.findIndex((each) => each.hash === hash);
       let next: GitCommit[] = [];
       if (commit && how === "toggle") {
@@ -84,44 +85,49 @@ export function useCommitSelection({
     [onSelect],
   );
 
-  // Commits rewritten or gone after a refresh (amended, squashed, reset)
-  // leave the selection; with none left, the working tree shows again.
+  // After a refresh the selection takes the refreshed commits, so their
+  // refs (a branch or tag added, HEAD moved away) are current. Commits
+  // rewritten or gone (amended, squashed, reset) leave the selection; with
+  // none left, the working tree shows again.
   useEffect(() => {
-    const present = new Set(commits.map((commit) => commit.hash));
-    const kept = selectionRef.current.filter((commit) => present.has(commit.hash));
-    if (kept.length === selectionRef.current.length) return;
-    if (kept.length === 0) selectCommit(null);
-    else setSelection(kept);
+    const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
+    const current = selectionRef.current;
+    const kept = current.flatMap((commit) => byHash.get(commit.hash) ?? []);
+    if (kept.length === 0 && current.length > 0) selectCommit(null);
+    else if (kept.length !== current.length || kept.some((commit, index) => commit !== current[index])) {
+      setSelection(kept);
+    }
   }, [commits, selectCommit]);
+
+  // The loads below follow the selected hashes, not the commit objects, so
+  // a refresh that only swaps in fresh objects doesn't load them again.
+  const selectedHash = selectedCommit?.hash;
+  const baseHash = selectionBase?.hash;
 
   // Files changed by the selected commit (or commits, together).
   useEffect(() => {
-    if (!selectedCommit) return;
-    return loadUnlessCancelled(
-      gitizen.commitFiles(selectedCommit.hash, selectionBase?.hash),
-      setCommitFiles,
-      reportError,
-    );
-  }, [selectedCommit, selectionBase, reportError]);
+    if (!selectedHash) return;
+    return loadUnlessCancelled(gitizen.commitFiles(selectedHash, baseHash), setCommitFiles, reportError);
+  }, [selectedHash, baseHash, reportError]);
 
   // Diff of the file chosen within the selected commit.
   useEffect(
     () =>
       loadOrReset(
-        selectedCommit &&
-          selectedCommitFile &&
-          gitizen.commitDiff(
-            selectedCommit.hash,
-            selectedCommitFile.path,
-            selectedCommitFile.oldPath,
-            hideWhitespace,
-            selectionBase?.hash,
-          ),
+        selectedHash && selectedCommitFile
+          ? gitizen.commitDiff(
+              selectedHash,
+              selectedCommitFile.path,
+              selectedCommitFile.oldPath,
+              hideWhitespace,
+              baseHash,
+            )
+          : null,
         setCommitDiff,
         "",
         reportError,
       ),
-    [selectedCommit, selectionBase, selectedCommitFile, hideWhitespace, reportError],
+    [selectedHash, baseHash, selectedCommitFile, hideWhitespace, reportError],
   );
 
   return {

@@ -1,6 +1,7 @@
 /**
  * The UI's bridge to the Rust backend: implements `GitizenApi` by calling
- * the Tauri commands in src-tauri/src/commands.rs.
+ * the Tauri commands registered in src-tauri/src/lib.rs (each defined in
+ * the module for its area, e.g. working_tree.rs or branches.rs).
  *
  * Tauri maps camelCase argument keys here to the snake_case parameter names
  * in Rust (e.g. `oldPath` -> `old_path`). A failed command rejects with git's

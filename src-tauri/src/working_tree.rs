@@ -43,6 +43,7 @@ pub async fn file_diff(
     file_diff_in(&repo.require()?, &path, ignore_whitespace)
 }
 
+/// `file_diff` in the repository at `dir`.
 pub(crate) fn file_diff_in(dir: &Path, path: &str, ignore_whitespace: Option<bool>) -> Result<FileDiff, String> {
     // The two -U0 diffs behind the staged lines run alongside the combined diff.
     let (combined, cached, worktree) = std::thread::scope(|scope| {
@@ -194,6 +195,7 @@ pub async fn file_text(repo: Repo<'_>, path: String, hash: Option<String>) -> Re
     file_text_in(&repo.require()?, &path, hash.as_deref())
 }
 
+/// `file_text` in the repository at `dir`.
 fn file_text_in(dir: &Path, path: &str, hash: Option<&str>) -> Result<String, String> {
     let bytes = match hash {
         Some(hash) => {
@@ -231,6 +233,7 @@ pub async fn commit_files(repo: Repo<'_>, hash: String, since: Option<String>) -
     commit_files_in(&repo.require()?, &hash, since.as_deref())
 }
 
+/// `commit_files` in the repository at `dir`.
 fn commit_files_in(dir: &Path, hash: &str, since: Option<&str>) -> Result<Vec<CommitFile>, String> {
     let hash = assert_hash(hash)?;
     // -M detects renames, so a moved file is one entry with both paths.
@@ -263,11 +266,13 @@ pub async fn commit_diff(
     })
 }
 
+/// Stages every change to `paths` (both paths of a rename).
 #[tauri::command]
 pub async fn stage(repo: Repo<'_>, paths: Vec<String>) -> Result<(), String> {
     stage_in(&repo.require()?, paths)
 }
 
+/// `stage` in the repository at `dir`.
 fn stage_in(dir: &Path, paths: Vec<String>) -> Result<(), String> {
     // "--" ends the options, so a path can never be read as one.
     let add = |paths: Vec<String>| run_git(dir, ["add", "--"].map(String::from).into_iter().chain(paths)).map(drop);
@@ -293,11 +298,13 @@ fn stage_in(dir: &Path, paths: Vec<String>) -> Result<(), String> {
     add(paths)
 }
 
+/// Unstages every staged change to `paths`, leaving the working tree alone.
 #[tauri::command]
 pub async fn unstage(repo: Repo<'_>, paths: Vec<String>) -> Result<(), String> {
     unstage_in(&repo.require()?, paths)
 }
 
+/// `unstage` in the repository at `dir`.
 fn unstage_in(dir: &Path, paths: Vec<String>) -> Result<(), String> {
     let args = ["reset", "HEAD", "--"].map(String::from).into_iter().chain(paths);
     run_git(dir, args).map(drop)
@@ -319,6 +326,7 @@ pub async fn set_staged_lines(
     set_staged_lines_in(&repo.require()?, &path, &diff, &lines, staged)
 }
 
+/// `set_staged_lines` in the repository at `dir`.
 fn set_staged_lines_in(
     dir: &Path,
     path: &str,
@@ -400,6 +408,7 @@ pub async fn commit(repo: Repo<'_>, message: String, amend: Option<bool>) -> Res
     commit_in(&repo.require()?, &message, amend == Some(true))
 }
 
+/// `commit` in the repository at `dir`.
 fn commit_in(dir: &Path, message: &str, amend: bool) -> Result<(), String> {
     let mut args = vec!["commit", "-m", message];
     if amend {
@@ -416,6 +425,7 @@ pub async fn undo_last_commit(repo: Repo<'_>) -> Result<(), String> {
     undo_last_commit_in(&repo.require()?)
 }
 
+/// `undo_last_commit` in the repository at `dir`.
 fn undo_last_commit_in(dir: &Path) -> Result<(), String> {
     // "<head> <parent>..." : one word for a root commit, three or more for a merge.
     let line = run_git(dir, ["rev-list", "--parents", "-n", "1", "HEAD"])
@@ -434,10 +444,14 @@ fn undo_last_commit_in(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Switches to `branch` (a remote branch's name starts a local branch that
+/// tracks it, as `git checkout` does).
 #[tauri::command]
 pub async fn checkout(repo: Repo<'_>, branch: String) -> Result<(), String> {
     let branch = assert_branch_name(&branch)?;
-    run_git(&repo.require()?, ["checkout", branch]).map(drop)
+    // The trailing "--" makes git read `branch` only as a branch: without
+    // it, a name that is no branch but a file would discard that file's changes.
+    run_git(&repo.require()?, ["checkout", branch, "--"]).map(drop)
 }
 
 /// Calls the commands through Tauri's real IPC layer (with a mock runtime),

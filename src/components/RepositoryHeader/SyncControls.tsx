@@ -35,6 +35,10 @@ export default function SyncControls(): React.JSX.Element | null {
     BACKGROUND_FETCH_MS / 60_000
   } minutes.`;
   const detached = status.branch === null;
+  /**
+   * One sync button: its label (or running label) and `count` badge,
+   * disabled while busy and, except Fetch, on a detached HEAD.
+   */
   const button = (
     action: SyncAction,
     label: string,
@@ -56,6 +60,7 @@ export default function SyncControls(): React.JSX.Element | null {
   );
 
   const target = pushRemote(remotes);
+  /** Pushes the branch, warning first when `publishWarning` finds a reason to. */
   const publishBranch = (): void => {
     const trunk = publishWarning(status.branch, branches, target, commits);
     if (trunk) setWarnTrunk(trunk);

@@ -40,7 +40,6 @@ function groupByPath(files: FileChange[]): ChangedPath[] {
   return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-
 /**
  * One status code per file that doesn't change when the file is staged or
  * unstaged: a new file is "A" whether it is untracked ("?") or added, and a
@@ -107,11 +106,13 @@ export default function FileChangeList(): React.JSX.Element {
   const fullyStaged = states.filter((state) => state === true).length;
   const allState = combineStates(states);
 
+  /** Opens conflicted `path` in the conflict editor. */
   const openConflict = (path: string): void => {
     setSelectedConflict(path);
     setView("conflict");
   };
 
+  /** Shows the file's diff in the main panel. */
   const open = (entry: ChangedPath): void => {
     // Either entry works: the diff covers staged and unstaged changes alike.
     setSelectedFile(entry.unstaged ?? entry.staged ?? null);
@@ -124,9 +125,11 @@ export default function FileChangeList(): React.JSX.Element {
   const toggle = (entry: ChangedPath) =>
     setFilesStaged(renamePaths(entry), stageState(entry, pendingStage) !== true);
 
+  /** Stages every listed file, or unstages them all when all are staged. */
   const toggleAll = () =>
     setFilesStaged(entries.flatMap(renamePaths), allState !== true);
 
+  /** Menu entries for one file, or for every change when `entry` is null. */
   const menuEntries = (entry: ChangedPath | null): MenuEntry[] => {
     if (!entry) {
       const item = stashItem(git, [], "all changes");

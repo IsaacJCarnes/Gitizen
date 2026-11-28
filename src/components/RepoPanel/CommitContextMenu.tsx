@@ -114,6 +114,7 @@ export default function CommitContextMenu({
     else run(rewrite, pushed);
   };
 
+  /** Starts `rewrite`, asking first when the commit is already pushed. */
   const choose = (rewrite: Rewrite): void => {
     if (isPushed) setDialog({ kind: "confirmPushed", rewrite });
     else runWhenClean(rewrite, false);
@@ -247,6 +248,7 @@ export default function CommitContextMenu({
     if (!menuOpen && !dialog && !branchDialogOpen) onClose();
   }, [menuOpen, dialog, branchDialogOpen, onClose]);
 
+  /** Closes the open dialog. */
   const closeDialog = (): void => setDialog(null);
 
   return (

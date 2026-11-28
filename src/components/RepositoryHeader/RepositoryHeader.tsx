@@ -25,6 +25,7 @@ export default function RepositoryHeader(): React.JSX.Element {
   // a commit is selected instead, this button leads back to them.
   const conflictsHidden = conflicts.operation !== null && selectedCommit !== null;
 
+  /** Opens the first conflicted file in the conflict editor. */
   const showConflicts = (): void => {
     selectCommit(null);
     const first = conflicts.files[0]?.path;

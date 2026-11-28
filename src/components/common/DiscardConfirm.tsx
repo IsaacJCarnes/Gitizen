@@ -27,6 +27,7 @@ export function useDiscardConfirmation(): {
   const [pending, setPending] = useState<DiscardRequest | null>(null);
   const [dontAsk, setDontAsk] = useState(false);
 
+  /** Runs `request` at once when the warning is turned off, else asks first. */
   const confirmDiscard = (request: DiscardRequest): void => {
     if (skipDiscardWarning) request.run();
     else {

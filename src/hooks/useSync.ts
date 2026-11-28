@@ -113,6 +113,7 @@ export function useSync({ repo, hasRemotes, runOperation, refresh }: SyncOptions
   // every few minutes, and on coming back to the window once that is due.
   useEffect(() => {
     if (!repo || !hasRemotes) return;
+    /** Fetches in the background once the last fetch is `BACKGROUND_FETCH_MS` old. */
     const fetchIfDue = (): void => {
       if (Date.now() - lastFetchedRef.current >= BACKGROUND_FETCH_MS) fetchInBackground();
     };

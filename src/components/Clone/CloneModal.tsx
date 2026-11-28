@@ -59,6 +59,7 @@ export default function CloneModal({ onDismiss }: CloneModalProps): React.JSX.El
   const name = typedName ?? (source === "github" ? (picked?.name ?? "") : cloneFolderName(url));
   const separator = parent.includes("\\") ? "\\" : "/";
 
+  /** Lets the user pick the folder to clone into. */
   const browse = async (): Promise<void> => {
     try {
       const folder = await gitizen.chooseFolder();
@@ -68,6 +69,7 @@ export default function CloneModal({ onDismiss }: CloneModalProps): React.JSX.El
     }
   };
 
+  /** Clones, remembering the folder for next time once it worked. */
   const clone = async (): Promise<boolean> => {
     const ok = await cloneRepository(cloneUrl, parent, name);
     if (ok) writeStorage(FOLDER_KEY, parent);

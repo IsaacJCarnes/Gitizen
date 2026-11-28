@@ -31,6 +31,7 @@ export function useAutoRefresh(
   const owed = useRef<"full" | "working" | null>(null);
   useEffect(() => {
     if (!repo) return;
+    /** Refreshes (`kind`) now, or once the refresh running now is done. */
     const refreshSoon = async (kind: "full" | "working"): Promise<void> => {
       owed.current = owed.current === "full" || kind === "full" ? "full" : "working";
       if (refreshing.current) return;

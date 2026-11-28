@@ -29,6 +29,7 @@ pub async fn create_branch(
     create_branch_in(&repo.require()?, name.trim(), &hash, checkout)
 }
 
+/// `create_branch` in the repository at `dir`.
 fn create_branch_in(dir: &Path, name: &str, hash: &str, checkout: bool) -> Result<(), String> {
     let hash = assert_hash(hash)?;
     let name = assert_new_branch_name(dir, name)?;
@@ -51,6 +52,8 @@ pub async fn create_tag(
     create_tag_in(&repo.require()?, name.trim(), &hash, message.trim())
 }
 
+/// `create_tag` in the repository at `dir`, after checking `name` with
+/// `git check-ref-format`.
 fn create_tag_in(dir: &Path, name: &str, hash: &str, message: &str) -> Result<(), String> {
     let hash = assert_hash(hash)?;
     let valid = !name.is_empty()
@@ -73,12 +76,14 @@ pub async fn cherry_pick(repo: Repo<'_>, hash: String, branch: String) -> Result
     cherry_pick_in(&repo.require()?, &hash, &branch)
 }
 
+/// `cherry_pick` in the repository at `dir`.
 fn cherry_pick_in(dir: &Path, hash: &str, branch: &str) -> Result<(), String> {
     let hash = assert_hash(hash)?;
     let branch = assert_branch_name(branch)?;
     if current_branch(dir).as_deref() != Some(branch) {
         require_clean(dir, &format!("cherry-picking onto {branch}"))?;
-        run_git(dir, ["checkout", branch])?;
+        // "--": `branch` is only ever a branch, never a file to check out.
+        run_git(dir, ["checkout", branch, "--"])?;
     }
     unless_conflicted(dir, run_git(dir, ["cherry-pick", hash]).map(drop))
 }
@@ -94,6 +99,8 @@ pub async fn open_in_browser(url: String) -> Result<(), String> {
     open_url(&url)
 }
 
+/// True for `https://github.com/<path>` URLs made only of letters, digits
+/// and `/._-`, so nothing in them can be read as a command or a file.
 fn is_github_url(url: &str) -> bool {
     url.strip_prefix("https://github.com/").is_some_and(|rest| {
         !rest.is_empty()
@@ -101,6 +108,7 @@ fn is_github_url(url: &str) -> bool {
     })
 }
 
+/// Hands `url` to the system's default browser without waiting for it.
 #[cfg(windows)]
 fn open_url(url: &str) -> Result<(), String> {
     // url.dll's FileProtocolHandler hands the URL to the default browser
@@ -112,11 +120,13 @@ fn open_url(url: &str) -> Result<(), String> {
         .map_err(|error| format!("Could not open the browser: {error}"))
 }
 
+/// Hands `url` to the system's default browser without waiting for it.
 #[cfg(target_os = "macos")]
 fn open_url(url: &str) -> Result<(), String> {
     Command::new("open").arg(url).spawn().map(drop).map_err(|error| error.to_string())
 }
 
+/// Hands `url` to the system's default browser without waiting for it.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_url(url: &str) -> Result<(), String> {
     Command::new("xdg-open").arg(url).spawn().map(drop).map_err(|error| error.to_string())

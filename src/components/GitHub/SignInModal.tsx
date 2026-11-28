@@ -16,6 +16,7 @@ export default function SignInModal({ onDismiss }: SignInModalProps): React.JSX.
   const [token, setToken] = useState("");
   const [working, setWorking] = useState<"browser" | "token" | null>(null);
 
+  /** Signs in through the browser or with the pasted token, closing once signed in. */
   const run = async (how: "browser" | "token"): Promise<void> => {
     setWorking(how);
     const ok = await (how === "browser" ? github.signIn() : github.signInWithToken(token));

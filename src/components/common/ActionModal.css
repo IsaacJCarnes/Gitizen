@@ -28,6 +28,10 @@
 .action-modal-body {
   max-height: 50vh;
   overflow: auto;
+  /* Room for focus outlines, which the scrolling would otherwise clip at
+     the edges; the negative margin keeps the content where it was. */
+  padding: 3px;
+  margin: -3px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

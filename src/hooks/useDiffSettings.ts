@@ -41,6 +41,7 @@ function load(): DiffSettings {
 let current = load();
 const listeners = new Set<() => void>();
 
+/** Calls `listener` whenever the settings change; returns the unsubscribe. */
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -48,6 +49,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** The settings as they are now. */
 function getSnapshot(): DiffSettings {
   return current;
 }

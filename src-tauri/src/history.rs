@@ -79,6 +79,8 @@ pub async fn revert_commit(repo: Repo<'_>, hash: String) -> Result<(), String> {
     revert_in(&repo.require()?, &hash)
 }
 
+/// `revert_commit` in the repository at `dir`. A merge is reverted against
+/// its first parent (`-m 1`).
 fn revert_in(dir: &Path, hash: &str) -> Result<(), String> {
     let hash = assert_hash(hash)?;
     require_current_branch(dir, "reverting")?;
@@ -112,6 +114,8 @@ pub async fn reset_to_commit(repo: Repo<'_>, hash: String, mode: ResetMode) -> R
     reset_in(&repo.require()?, &hash, mode)
 }
 
+/// `reset_to_commit` in the repository at `dir`, refusing a commit that
+/// isn't an ancestor of HEAD.
 fn reset_in(dir: &Path, hash: &str, mode: ResetMode) -> Result<(), String> {
     let hash = assert_hash(hash)?;
     let branch = require_current_branch(dir, "resetting")?;
@@ -136,6 +140,9 @@ pub async fn squash_commits(repo: Repo<'_>, hashes: Vec<String>, message: String
     squash_in(&repo.require()?, &hashes, message.trim())
 }
 
+/// `squash_commits` in the repository at `dir`: builds the squashed commit
+/// with `commit-tree` from the newest commit's tree and the oldest's parent
+/// and author, then moves the branch onto it.
 fn squash_in(dir: &Path, hashes: &[String], message: &str) -> Result<(), String> {
     if hashes.len() < 2 {
         return Err("Select at least two commits to squash.".into());
@@ -204,6 +211,7 @@ pub async fn delete_tag(repo: Repo<'_>, name: String, from_remote: bool) -> Resu
     blocking(move || delete_tag_in(&dir, &name, from_remote)).await
 }
 
+/// `delete_tag` in the repository at `dir`.
 fn delete_tag_in(dir: &Path, name: &str, from_remote: bool) -> Result<(), String> {
     let name = require_tag(dir, name)?;
     if from_remote {
@@ -221,6 +229,7 @@ pub async fn push_tag(repo: Repo<'_>, name: String) -> Result<(), String> {
     blocking(move || push_tag_in(&dir, &name)).await
 }
 
+/// `push_tag` in the repository at `dir`.
 fn push_tag_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_tag(dir, name)?;
     let remote = tag_remote(dir)?;

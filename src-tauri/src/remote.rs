@@ -54,6 +54,8 @@ pub async fn add_remote(repo: Repo<'_>, name: String, url: String) -> Result<(),
     add_remote_in(&repo.require()?, name.trim(), url.trim())
 }
 
+/// `add_remote` in the repository at `dir`, refusing names and URLs git
+/// would read as options.
 fn add_remote_in(dir: &Path, name: &str, url: &str) -> Result<(), String> {
     // Neither may look like an option, or git would read it as one.
     if name.is_empty() || name.starts_with('-') || name.contains(char::is_whitespace) {
@@ -113,6 +115,7 @@ pub async fn fetch(repo: Repo<'_>, background: Option<bool>) -> Result<(), Strin
     blocking(move || fetch_in(&dir, background == Some(true))).await
 }
 
+/// `fetch` in the repository at `dir`.
 fn fetch_in(dir: &Path, background: bool) -> Result<(), String> {
     let mut args = Vec::new();
     if background {
@@ -133,6 +136,7 @@ pub async fn pull(repo: Repo<'_>) -> Result<(), String> {
     blocking(move || pull_in(&dir)).await
 }
 
+/// `pull` in the repository at `dir`.
 fn pull_in(dir: &Path) -> Result<(), String> {
     let branch = require_current_branch(dir, "pulling")?;
     let config = SyncConfig::of(dir, &branch);
@@ -159,6 +163,7 @@ pub async fn push(repo: Repo<'_>, force: Option<bool>) -> Result<(), String> {
     blocking(move || push_in(&dir, force == Some(true))).await
 }
 
+/// `push` in the repository at `dir`.
 fn push_in(dir: &Path, force: bool) -> Result<(), String> {
     let branch = require_current_branch(dir, "pushing")?;
     let local = format!("refs/heads/{branch}");
@@ -192,6 +197,7 @@ struct SyncConfig {
 }
 
 impl SyncConfig {
+    /// Reads `branch`'s settings from the repository at `dir`.
     fn of(dir: &Path, branch: &str) -> Self {
         // -z: "<key>\n<value>" entries ended by NUL. Exits 1 when nothing matches.
         let output = run_git(dir, ["config", "-z", "--get-regexp", r"^(branch\..*\.(remote|merge)|pull\.rebase)$"])
@@ -199,6 +205,7 @@ impl SyncConfig {
         Self::parse(&output, branch)
     }
 
+    /// Picks `branch`'s settings out of `git config -z --get-regexp` output.
     fn parse(output: &str, branch: &str) -> Self {
         let (remote_key, merge_key) = (format!("branch.{branch}.remote"), format!("branch.{branch}.merge"));
         let mut config = Self::default();

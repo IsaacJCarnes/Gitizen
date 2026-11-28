@@ -51,6 +51,11 @@
   background: transparent;
 }
 
+/* The list scrolls, which would clip an outline drawn outside a button. */
+.branch-switcher-menu li button:focus-visible {
+  outline-offset: -2px;
+}
+
 .branch-switcher-menu .name {
   overflow: hidden;
   text-overflow: ellipsis;

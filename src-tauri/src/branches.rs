@@ -121,6 +121,7 @@ pub async fn switch_branch(
     switch_in(&repo.require()?, &name, changes)
 }
 
+/// `switch_branch` in the repository at `dir`.
 fn switch_in(dir: &Path, name: &str, changes: ChangesOnSwitch) -> Result<StashOutcome, String> {
     let name = require_branch(dir, name)?;
     let dirty = has_changes(dir, &[])?;
@@ -146,6 +147,7 @@ pub async fn rename_branch(repo: Repo<'_>, name: String, new_name: String) -> Re
     rename_in(&repo.require()?, &name, new_name.trim())
 }
 
+/// `rename_branch` in the repository at `dir`.
 fn rename_in(dir: &Path, name: &str, new_name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     let new_name = assert_new_branch_name(dir, new_name)?;
@@ -159,6 +161,7 @@ pub async fn delete_branch(repo: Repo<'_>, name: String, force: bool) -> Result<
     delete_in(&repo.require()?, &name, force)
 }
 
+/// `delete_branch` in the repository at `dir`.
 fn delete_in(dir: &Path, name: &str, force: bool) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     if current_branch(dir).as_deref() == Some(name) {
@@ -175,6 +178,7 @@ pub async fn merge_branch(repo: Repo<'_>, name: String) -> Result<(), String> {
     merge_in(&repo.require()?, &name)
 }
 
+/// `merge_branch` in the repository at `dir`.
 fn merge_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     require_current_branch(dir, "merging")?;
@@ -188,6 +192,7 @@ pub async fn rebase_onto_branch(repo: Repo<'_>, name: String) -> Result<(), Stri
     rebase_in(&repo.require()?, &name)
 }
 
+/// `rebase_onto_branch` in the repository at `dir`.
 fn rebase_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     let current = require_current_branch(dir, "rebasing")?;
@@ -203,6 +208,7 @@ pub async fn squash_merge_branch(repo: Repo<'_>, name: String, message: String) 
     squash_in(&repo.require()?, &name, message.trim())
 }
 
+/// `squash_merge_branch` in the repository at `dir`.
 fn squash_in(dir: &Path, name: &str, message: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     require_current_branch(dir, "squash merging")?;
@@ -216,12 +222,16 @@ fn squash_in(dir: &Path, name: &str, message: &str) -> Result<(), String> {
     match run_git(dir, ["merge", "--squash", name]) {
         Ok(_) => run_git(dir, ["commit", "-m", message]).map(drop),
         Err(error) => {
+            let stopped = unless_conflicted(dir, Err(error));
             // Stopped on conflicts: commit later with this message (git
-            // reads MERGE_MSG first), via the commit form.
-            if let Ok(path) = git_path(dir, "MERGE_MSG") {
-                let _ = std::fs::write(path, format!("{message}\n"));
+            // reads MERGE_MSG first), via the commit form. Any other failure
+            // left no merge behind, so no message is written for one.
+            if stopped.is_ok() {
+                if let Ok(path) = git_path(dir, "MERGE_MSG") {
+                    let _ = std::fs::write(path, format!("{message}\n"));
+                }
             }
-            unless_conflicted(dir, Err(error))
+            stopped
         }
     }
 }
@@ -401,6 +411,8 @@ mod tests {
         let state = conflicts_in(&dir).unwrap();
         assert_eq!(state.operation, Some(Operation::Rebase));
         assert_eq!(state.step, Some(RebaseStep { current: 1, total: 3 }));
+        // HEAD sits on side (stage 2), and main's commits come in (stage 3).
+        assert_eq!((state.incoming.as_deref(), state.current.as_deref()), (Some("main"), Some("side")));
 
         // Step 1 resolved to side's text: nothing left to commit, so the
         // commit is dropped and the rebase moves on instead of failing.

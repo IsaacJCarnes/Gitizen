@@ -63,11 +63,13 @@ export default function CommitForm(): React.JSX.Element {
     }
   };
 
+  /** Writes a message with the AI command, or asks for the command first. */
   const generate = (): void => {
     if (aiCommand) void generateCommitMessage();
     else setSettingUp("generate");
   };
 
+  /** Saves the AI command, then writes the message it was set up for. */
   const saveCommand = (command: string): void => {
     const generateAfter = settingUp === "generate";
     setSettingUp(null);

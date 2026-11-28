@@ -33,6 +33,7 @@ export default function AccountButton(): React.JSX.Element | null {
     );
   }
 
+  /** Opens the account's GitHub profile in the browser. */
   const openProfile = (): void => {
     gitizen.openInBrowser(`https://github.com/${account.login}`).catch(reportError);
   };

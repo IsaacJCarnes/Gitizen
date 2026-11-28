@@ -85,6 +85,7 @@ struct Folders {
 }
 
 impl Folders {
+    /// The work tree and git folder of the repository at `dir`.
     fn of(dir: &Path) -> Result<Self, String> {
         let work_tree = run_git(dir, ["rev-parse", "--show-toplevel"])?;
         Ok(Self { work_tree: PathBuf::from(work_tree.trim()), git_dir: git_dir(dir)? })
@@ -181,6 +182,7 @@ fn classify(folders: &Folders, paths: &[PathBuf]) -> Option<bool> {
     let files = !work_files.is_empty() && !all_ignored(&folders.work_tree, &work_files);
     (index || files).then_some(true)
 }
+
 /// Whether a change at `inside` (a path in the git folder) changes anything
 /// the UI shows. Objects and logs only change along with a ref, and lock
 /// files come and go around every git command.

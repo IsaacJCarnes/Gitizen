@@ -116,11 +116,17 @@ export type { OpenRepositoryError } from "./generated/OpenRepositoryError";
 export type { RepositoryChanged } from "./generated/RepositoryChanged";
 
 export interface GitizenApi {
-  /** Shows a folder picker and opens the chosen repository. Resolves to its path, or null if cancelled. */
+  /**
+   * Shows a folder picker and opens the chosen repository. Resolves to its
+   * top folder (the chosen one, or the repository it is inside), or null if cancelled.
+   */
   openRepo(): Promise<string | null>;
   /** Runs `git init` in `path` and opens it. Resolves to the path. */
   initRepo(path: string): Promise<string>;
-  /** Opens the repository at `path` without a picker. Resolves to the path; rejects with an `OpenRepositoryError` like `openRepo`. */
+  /**
+   * Opens the repository at `path` without a picker. Resolves to its top
+   * folder, as `openRepo` does; rejects with an `OpenRepositoryError` like `openRepo`.
+   */
   openRepoAt(path: string): Promise<string>;
   /** Saved repository paths, most recent first. */
   recentRepos(): Promise<string[]>;

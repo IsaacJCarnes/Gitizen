@@ -5,15 +5,18 @@
   gap: 4px;
 }
 
+/* A real box (not `display: contents`), so its focus outline can show. */
 .expand-toggle {
-  display: contents;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   flex: none;
-  width: 16px;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--mute);
   line-height: 1;
+  width: 100%;
 }
 
 .expand-toggle:hover {

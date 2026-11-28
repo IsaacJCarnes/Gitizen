@@ -31,6 +31,7 @@ export function toHunks(lines: DiffLine[]): Hunk[] {
   const hunks: Hunk[] = [];
   let header: DiffLine | null = null;
   let body: DiffLine[] = [];
+  /** Ends the hunk being gathered, splitting it where it should be. */
   const flush = (): void => {
     if (header) hunks.push(...splitHunk(header, body));
     body = [];

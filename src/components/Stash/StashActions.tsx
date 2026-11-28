@@ -20,6 +20,7 @@ export default function StashActions(): React.JSX.Element | null {
   const busy = working || Boolean(blocked);
   const pop = popLabel(stash, git.status?.branch);
 
+  /** Pops the stash onto its branch, showing the button busy meanwhile. */
   const popIt = (): void => {
     setWorking(true);
     void git.popStash(stash.branch).finally(() => setWorking(false));

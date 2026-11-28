@@ -25,6 +25,7 @@ fn parse_range(range: &str) -> Option<(usize, usize)> {
     }
 }
 
+/// Reads a hunk header such as "@@ -1,3 +1,4 @@".
 fn parse_hunk_header(line: &str) -> Option<HunkHeader> {
     let rest = line.strip_prefix("@@ -")?;
     let (old, rest) = rest.split_once(" +")?;
@@ -57,6 +58,8 @@ enum Item<'a> {
     },
 }
 
+/// Reads a one-file diff as its hunk headers and body lines, each body line
+/// with its old or new line number; the file header is skipped.
 fn parse_items(diff: &str) -> Vec<Item<'_>> {
     let lines: Vec<&str> = diff.split('\n').collect();
     let mut items = Vec::new();
@@ -97,6 +100,8 @@ fn parse_items(diff: &str) -> Vec<Item<'_>> {
     items
 }
 
+/// The body lines of `diff` (context, added and removed lines) with their
+/// indices into `diff.split('\n')`.
 fn body_lines<'a>(diff: &'a str) -> impl Iterator<Item = (usize, BodyLine)> + 'a {
     parse_items(diff).into_iter().filter_map(|item| match item {
         Item::Line { index, line, .. } => Some((index, line)),

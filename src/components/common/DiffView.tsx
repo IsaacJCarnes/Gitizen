@@ -147,6 +147,10 @@ export default function DiffView({
 
   const split = layout === "split";
 
+  /**
+   * Shows more of the lines hidden in gap `gapIndex` (`change` says how
+   * many at each end), loading the file's text the first time.
+   */
   const expand = async (gapIndex: number, change: (gap: Revealed) => Revealed): Promise<void> => {
     let file = fileLines;
     if (!file) {
@@ -165,6 +169,10 @@ export default function DiffView({
     }));
   };
 
+  /**
+   * The expander for hidden-lines gap `index`, or null when the file's
+   * text can't be loaded.
+   */
   const gap = (index: number): React.JSX.Element | null =>
     loadFile ? (
       <DiffGap

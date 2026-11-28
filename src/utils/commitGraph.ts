@@ -155,6 +155,7 @@ class Lanes {
 function orphanNodes(nodes: GraphNode[], trunk: string | undefined): Set<string> {
   const group = new Map(nodes.map((node) => [node.hash, node.hash]));
   if (trunk === undefined || !group.has(trunk)) return new Set();
+  /** The group `hash` belongs to (union-find), pointing `hash` straight at it. */
   const find = (hash: string): string => {
     let root = hash;
     while (group.get(root) !== root) root = group.get(root) ?? root;
@@ -207,6 +208,7 @@ export function buildCommitGraph(nodes: GraphNode[], trunk?: string): CommitGrap
 
   // The orphan lanes sit right of the widest the main lanes got.
   const offset = main.width;
+  /** `line` moved right past the main lanes. */
   const shift = (line: GraphLine): GraphLine => ({
     ...line,
     from: line.from + offset,

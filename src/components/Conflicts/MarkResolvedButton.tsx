@@ -10,6 +10,7 @@ import ConfirmModal from "../common/ConfirmModal";
 export default function MarkResolvedButton({ file }: { file: ConflictFile }): React.JSX.Element {
   const { resolveConflict } = useGitOperationsContext();
   const [confirming, setConfirming] = useState(false);
+  /** Stages the file as it is now, marking it resolved. */
   const resolve = (): void => void resolveConflict(file.path, "asIs");
 
   return (

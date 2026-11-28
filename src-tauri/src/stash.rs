@@ -94,15 +94,18 @@ pub(crate) fn operation(dir: &Path) -> Option<Operation> {
 /// The note's name in the git folder.
 const MARKER: &str = "gitizen-stash.json";
 
+/// The note of a stopped stash operation, if one is stopped.
 fn read_in_progress(dir: &Path) -> Option<InProgress> {
     serde_json::from_str(&read_git_file(dir, MARKER)?).ok()
 }
 
+/// Writes the note that a stash operation stopped, to finish or undo later.
 fn write_in_progress(dir: &Path, state: &InProgress) -> Result<(), String> {
     let text = serde_json::to_string_pretty(state).map_err(|error| error.to_string())?;
     std::fs::write(git_path(dir, MARKER)?, text).map_err(|error| error.to_string())
 }
 
+/// Removes the note, once the stopped operation is finished or undone.
 fn clear_in_progress(dir: &Path) -> Result<(), String> {
     let path = git_path(dir, MARKER)?;
     if path.exists() {
@@ -228,6 +231,8 @@ fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
     Ok(stashes_in(dir)?.into_iter().find(|stash| stash.branch == branch))
 }
 
+/// Stash `hash` of `branch` as the history shows it: where it attaches
+/// and the files it changes.
 fn describe(dir: &Path, hash: String, base: String, branch: String, message: String) -> BranchStash {
     let anchor = anchor_for(dir, &base, &branch);
     BranchStash { files: stash_files(dir, &hash), hash, branch, base, anchor, message }
@@ -277,6 +282,7 @@ pub async fn stash_diff(
     stash_diff_in(&repo.require()?, &hash, &path, ignore_whitespace)
 }
 
+/// `stash_diff` in the repository at `dir`.
 fn stash_diff_in(dir: &Path, hash: &str, path: &str, ignore_whitespace: Option<bool>) -> Result<String, String> {
     let hash = assert_hash(hash)?;
     let untracked = format!("{hash}^3");
@@ -305,6 +311,7 @@ pub async fn stash_changes(
     stash_in(&repo.require()?, message.trim(), &paths.unwrap_or_default())
 }
 
+/// `stash_changes` in the repository at `dir`, with `message` already trimmed.
 pub(crate) fn stash_in(dir: &Path, message: &str, paths: &[String]) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
     if !has_changes(dir, paths)? {
@@ -378,6 +385,7 @@ pub async fn pop_stash(repo: Repo<'_>) -> Result<StashOutcome, String> {
     pop_in(&repo.require()?)
 }
 
+/// `pop_stash` in the repository at `dir`.
 fn pop_in(dir: &Path) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
     let (existing, _) = find_branch_stash(dir, &branch)?.ok_or_else(|| format!("{branch} has no stash."))?;
@@ -434,6 +442,7 @@ pub async fn drop_stash(repo: Repo<'_>, branch: Option<String>) -> Result<(), St
     drop_in(&repo.require()?, branch.as_deref())
 }
 
+/// `drop_stash` in the repository at `dir`.
 fn drop_in(dir: &Path, branch: Option<&str>) -> Result<(), String> {
     let branch = match branch {
         Some(branch) => {

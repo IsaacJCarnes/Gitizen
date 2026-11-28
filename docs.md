@@ -75,7 +75,8 @@ The goal is feature parity with tools like GitHub Desktop and GitKraken.
 ### History
 - Commit graph across all branches, remotes and tags (last 500 commits, stashes excluded), with coloured lanes for branches and merges.
 - The main branch (`main`, else `master`, else `origin/main` or `origin/master`) always runs down the first lane, following its first parents. Branches ahead of main get a lane of their own and join main's lane at the commit they branched from.
-- Ref badges show branches, remote branches and tags; the checked-out branch is bold.
+- Ref badges show branches, remote branches and tags; the checked-out branch is bold. Badges that don't fit on one line wrap onto more, and the row (with its graph lines) grows to fit them.
+- A branch's badge keeps its colour after the branch is merged or fast-forwarded into another, instead of taking the colour of the lane it joined. The colour is the one it had while its tip was a lane of its own (a remote branch shares its local branch's), remembered per repository in localStorage; a branch never seen in a lane of its own uses its commit's colour.
 - An **Uncommitted changes** row sits at the top of the graph, attached to HEAD with a dashed line, whenever the working tree has changes. Right-click it to stash or discard every change.
 - Every branch's stash is a dashed node of its own, just above the commit it was made on, also for branches that aren't checked out (labelled **Stash on <branch>**). If that commit is no longer on the branch (undone or amended), the stash attaches to the branch's tip instead, so it stays with its branch (see Stashing). It sits in that commit's lane; when the **Uncommitted changes** row takes the lane, the stash moves to a lane beside it but keeps the commit's colour.
 - Orphan branches (histories with a first commit of their own, sharing nothing with main) get the lanes furthest right.
@@ -143,6 +144,7 @@ Right-click any commit in the history for:
 ### General
 - Light and dark themes follow the operating system setting. Every colour lives in `src/styles/theme.css` as a CSS variable, so a theme only overrides those (setting `data-theme="light"` or `"dark"` on `<html>` forces one).
 - Git errors pop up in a modal with git's message instead of failing silently. The modal stays until dismissed (OK, Escape or a click outside), and offers an action when one can fix the problem.
+- Drag the sidebar's right edge to make it wider (it never gets narrower than its default 320px, and always leaves the main panel 360px). The arrow keys move a focused edge, Home or a double-click resets it, and the width is remembered between runs.
 - Right-click menus close on a click outside, Escape, scrolling or the window losing focus, and stay inside the window. Items with a submenu open it on hover, click or the right arrow key.
 - The commands set up for AI commit messages, AI conflict resolving and the external merge tool are saved in `settings.json` in the app's config folder.
 
@@ -212,11 +214,13 @@ src/                     UI (React)
     useDiffSettings.ts   Diff layout and whitespace settings, saved in localStorage
     useSavedCommand.ts   Loads and saves one of the commands kept in settings.json
     useContextMenu.ts    Open/close state of a right-click menu
+    useResizableWidth.ts A panel width dragged with a handle (the sidebar's), saved in localStorage
+    useBranchColors.ts   Branch badge colours that survive merges, saved per repository in localStorage
   utils/                 Pure helpers: commit graph layout, history ranges and squash/reset checks
                          (history.ts), diff line parsing (diffLines.ts) and hunks, gaps and line groups (diffHunks.ts), conflict text, GitHub links, tri-state checkbox logic,
                          formatting, loading in effects (`loadUnlessCancelled`, `loadOrReset`, `attempt`),
                          localStorage (storage.ts, and the per-repository commit drafts in commitDrafts.ts),
-                         error normalising
+                         error normalising, branch badge colours (branchColors.ts)
   pages/GitizenView/     Top-level page layout
   components/
     common/              Reusable pieces: DiffView (with DiffBlock drawing its lines, Unified or Split), FileListItem, TriStateCheckbox, ContextMenu, the

@@ -40,6 +40,10 @@ export interface SplitRow {
  */
 export const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+/**
+ * Splits a unified diff into `DiffLine`s, numbering each with its old and
+ * new line numbers and the hunk it is in.
+ */
 export function parseDiff(diff: string): DiffLine[] {
   const lines: DiffLine[] = [];
   let inHunks = false;
@@ -100,6 +104,7 @@ export function toSplitRows(lines: DiffLine[]): SplitRow[] {
   // Which side a "\ No newline" note follows.
   let lastSide: DiffLine[] = left;
 
+  /** Pairs the removed and added lines gathered so far into rows, side by side. */
   const flush = (): void => {
     for (let i = 0; i < Math.max(left.length, right.length); i++) {
       rows.push({ left: left[i], right: right[i] });

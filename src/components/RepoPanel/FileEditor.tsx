@@ -20,6 +20,7 @@ export default function FileEditor({ path, initialText, onDone }: FileEditorProp
   const [saving, setSaving] = useState(false);
   const changed = text !== initialText;
 
+  /** Saves the edited text, then leaves the editor. */
   const save = async (): Promise<void> => {
     if (!changed || saving) return;
     setSaving(true);

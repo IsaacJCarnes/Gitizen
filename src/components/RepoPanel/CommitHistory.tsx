@@ -3,7 +3,9 @@ import { useMemo } from "react";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
 import type { BranchStash, GitCommit } from "../../../shared/gitTypes";
 import { buildCommitGraph, laneColor, type GraphNode } from "../../utils/commitGraph";
+import { useBranchColors } from "../../hooks/useBranchColors";
 import { useContextMenu } from "../../hooks/useContextMenu";
+import { branchKey } from "../../utils/branchColors";
 import { pluralize, renamePaths, shortHash } from "../../utils/format";
 import ContextMenu, { type MenuEntry } from "../common/ContextMenu";
 import { useDiscardConfirmation } from "../common/DiscardConfirm";
@@ -31,13 +33,16 @@ const TRUNK_REFS = [
   { type: "remote", name: "origin/master" },
 ] as const;
 
-/** Hash of the main branch tip, which the graph keeps in the first lane. */
-function findTrunk(commits: GitCommit[]): string | undefined {
-  for (const { type, name } of TRUNK_REFS) {
+/**
+ * The main branch: its tip's hash, which the graph keeps in the first lane,
+ * and its branch name (`main` also for `origin/main`).
+ */
+function findTrunk(commits: GitCommit[]): { hash: string; branch: string } | undefined {
+  for (const ref of TRUNK_REFS) {
     const match = commits.find((commit) =>
-      commit.refs.some((ref) => ref.type === type && ref.name === name),
+      commit.refs.some(({ type, name }) => type === ref.type && name === ref.name),
     );
-    if (match) return match.hash;
+    if (match) return { hash: match.hash, branch: branchKey(ref) ?? ref.name };
   }
   return undefined;
 }
@@ -56,7 +61,8 @@ function findTrunk(commits: GitCommit[]): string | undefined {
  * made on (or its branch's tip, once that commit was undone or amended), in
  * a lane of its own. Clicking one shows its first file's changes.
  *
- * Double-clicking a local branch's badge checks that branch out.
+ * Double-clicking a local branch's badge checks that branch out. Branch
+ * badges keep their colour once the branch is merged (see `branchColors`).
  */
 export default function CommitHistory(): React.JSX.Element {
   const git = useGitOperationsContext();
@@ -73,6 +79,7 @@ export default function CommitHistory(): React.JSX.Element {
     popStash,
     discardFiles,
     checkoutBranch,
+    repo,
   } = git;
   const { confirmDiscard, discardDialog } = useDiscardConfirmation();
   // A commit's menu, or the "Uncommitted changes" row's (null) or a stash's.
@@ -80,7 +87,7 @@ export default function CommitHistory(): React.JSX.Element {
   const changeCount = status?.files.length ?? 0;
   const hasPending = changeCount > 0;
 
-  const { rows, graph } = useMemo(() => {
+  const { rows, graph, placements, trunkBranch } = useMemo(() => {
     // Each stash sits just above the commit it is attached to; one whose
     // commit is beyond the loaded history goes at the top, with no line.
     const loaded = new Set(commits.map((commit) => commit.hash));
@@ -96,7 +103,8 @@ export default function CommitHistory(): React.JSX.Element {
       ...commits.flatMap((commit) => [...(stashesAt.get(commit.hash) ?? []).map((stash) => ({ stash })), commit]),
     ];
 
-    let trunk = findTrunk(commits);
+    const trunkRef = findTrunk(commits);
+    let trunk = trunkRef?.hash;
     const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
     const nodes = entries.map((entry): GraphNode => {
       if (entry === null) return { hash: PENDING, parents: head ? [head.hash] : [], dashed: true };
@@ -111,8 +119,16 @@ export default function CommitHistory(): React.JSX.Element {
     const trunkStash = trunk === undefined ? undefined : stashesAt.get(trunk)?.[0];
     if (hasPending && head && head.hash === trunk) trunk = PENDING;
     else if (trunkStash) trunk = stashKey(trunkStash);
-    return { rows: entries, graph: buildCommitGraph(nodes, trunk) };
+    const graph = buildCommitGraph(nodes, trunk);
+    // Each commit's lane and colour, for working out its branches' colours.
+    const placements = new Map(
+      entries.flatMap((entry, index) =>
+        entry && !("stash" in entry) ? [[entry.hash, graph.rows[index]] as const] : [],
+      ),
+    );
+    return { rows: entries, graph, placements, trunkBranch: trunkRef?.branch };
   }, [commits, hasPending, stashes]);
+  const branchColors = useBranchColors(repo, commits, placements, trunkBranch);
 
   const width = graph.laneCount * LANE_WIDTH;
 
@@ -128,6 +144,7 @@ export default function CommitHistory(): React.JSX.Element {
 
   // Popping, dropping or discarding needs nothing else in progress.
   const busy = conflicts.operation !== null ? OPERATION_IN_PROGRESS : undefined;
+  /** Menu entries for `stash`: pop it (onto its own branch) or discard it. */
   const stashEntries = (stash: BranchStash): MenuEntry[] => {
     const pop = popLabel(stash, status?.branch);
     return [
@@ -213,18 +230,23 @@ export default function CommitHistory(): React.JSX.Element {
                   className="refs"
                   title={commit?.refs.map((ref) => ref.name).join(", ")}
                 >
-                  {commit?.refs.map((ref) => (
-                    <RefBadge
-                      key={`${ref.type}:${ref.name}`}
-                      gitRef={ref}
-                      color={color}
-                      onCheckout={
-                        ref.type === "branch" && !ref.current
-                          ? () => void checkoutBranch(ref.name)
-                          : undefined
-                      }
-                    />
-                  ))}
+                  {commit?.refs.map((ref) => {
+                    const key = branchKey(ref);
+                    // A branch's own colour, else (tags, unknown branches) the commit's.
+                    const own = key === null ? undefined : branchColors[key];
+                    return (
+                      <RefBadge
+                        key={`${ref.type}:${ref.name}`}
+                        gitRef={ref}
+                        color={own === undefined ? color : laneColor(own)}
+                        onCheckout={
+                          ref.type === "branch" && !ref.current
+                            ? () => void checkoutBranch(ref.name)
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
                 </span>
                 <CommitGraphCell row={row} width={width} pending={!commit} />
                 <span className="info">

@@ -20,6 +20,7 @@ pub struct ConfigFile<T> {
 }
 
 impl<T: Serialize + DeserializeOwned + Default> ConfigFile<T> {
+    /// The config file called `name`, not read until first used.
     pub(crate) const fn new(name: &'static str) -> Self {
         Self { name, lock: Mutex::new(()), contents: PhantomData }
     }
@@ -45,10 +46,12 @@ impl<T: Serialize + DeserializeOwned + Default> ConfigFile<T> {
         Ok(contents)
     }
 
+    /// Takes the lock that serialises reads and writes of the file.
     fn locked(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.lock.lock().map_err(|_| format!("{} is unavailable", self.name))
     }
 
+    /// Where the file lives: `name` in the app's config folder.
     fn path(&self, app: &AppHandle) -> Result<PathBuf, String> {
         let dir = app.path().app_config_dir().map_err(|error| error.to_string())?;
         Ok(dir.join(self.name))

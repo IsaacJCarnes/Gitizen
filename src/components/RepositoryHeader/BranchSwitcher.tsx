@@ -1,7 +1,8 @@
 import "./BranchSwitcher.css";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
 import { useContextMenu } from "../../hooks/useContextMenu";
+import { useDismiss } from "../../hooks/useDismiss";
 import ContextMenu, { type MenuEntry } from "../common/ContextMenu";
 import { useBranchMenu } from "../Branches/useBranchMenu";
 
@@ -37,21 +38,7 @@ export default function BranchSwitcher(): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Close on a click outside the dropdown (or its menu) or on Escape.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismiss(open, rootRef, setOpen);
 
   // A new repository's branch has no commits yet, so it isn't listed in
   // `branches`; show it anyway so the label isn't blank.
@@ -60,11 +47,13 @@ export default function BranchSwitcher(): React.JSX.Element {
   const needle = query.trim().toLowerCase();
   const matches = branches.filter((branch) => branch.name.toLowerCase().includes(needle));
 
+  /** Opens or closes the dropdown, with the search cleared. */
   const toggle = (): void => {
     setQuery("");
     setOpen((wasOpen) => !wasOpen);
   };
 
+  /** Closes the dropdown and checks out `name`, unless it is checked out already. */
   const choose = (name: string): void => {
     setOpen(false);
     if (name !== current) void checkoutBranch(name);

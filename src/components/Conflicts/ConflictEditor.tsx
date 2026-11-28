@@ -116,12 +116,14 @@ export default function ConflictEditor({
     });
   }, [path, file, conflicts, reportError]);
 
+  /** Shows the output built from the ticked lines `next`, replacing any hand edit. */
   const pickLines = (next: ReadonlySet<string>): void => {
     setPicked(next);
     setOutput(buildOutput(parsed, next));
     setHandEdited(false);
   };
 
+  /** Ticks or unticks one line, by its key. */
   const toggle = (key: string): void => {
     // Adding goes to the end of the Set, so the output follows click order.
     const next = new Set(picked);
@@ -130,6 +132,10 @@ export default function ConflictEditor({
     pickLines(next);
   };
 
+  /**
+   * Writes the output to the file. With no conflict left in it, also marks
+   * the file resolved and opens the next conflicted file.
+   */
   const save = async (): Promise<void> => {
     setBusy("save");
     // Remember what we wrote, so the reload after saving keeps the picks.
@@ -163,6 +169,7 @@ export default function ConflictEditor({
     setBusy(null);
   };
 
+  /** Fills the output with the AI command's resolution, for review before saving. */
   const resolveWithAi = async (): Promise<void> => {
     setBusy("ai");
     try {
@@ -176,6 +183,7 @@ export default function ConflictEditor({
     setBusy(null);
   };
 
+  /** Opens the file in the external tool (see `openInMergeTool`). */
   const openTool = async (): Promise<void> => {
     setBusy("tool");
     await openInMergeTool(path);

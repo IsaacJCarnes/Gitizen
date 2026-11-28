@@ -7,6 +7,39 @@
 .gitizen-view > main {
   flex: 1;
   display: grid;
-  grid-template-columns: 320px 1fr;
+  /* Sidebar, resize handle (no width of its own), main panel. The sidebar
+     never shrinks below --sidebar-min, nor squeezes the panel under --panel-min. */
+  grid-template-columns:
+    min(var(--sidebar-width), max(var(--sidebar-min), 100% - var(--panel-min)))
+    0
+    minmax(0, 1fr);
   min-height: 0;
+}
+
+/* Sits on the sidebar's right border; its hit area reaches a few pixels to each side. */
+.sidebar-resizer {
+  position: relative;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+/* An accent line over the border while hovered, dragged or focused. */
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer.dragging::after,
+.sidebar-resizer:focus-visible::after {
+  background: var(--accent);
 }

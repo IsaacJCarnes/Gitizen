@@ -1,21 +1,25 @@
-import { ReactElement, useState } from "react";
+import type { ReactNode } from "react";
+import { useState } from "react";
 import "./ExpandView.css";
 
 interface ExpandViewProps {
-  name: String;
-  title: String;
-  children?: ReactElement;
-  after?:React.JSX.Element;
+  /** Names the section: its class-name prefix (spaces become "-") and its toggle's label. */
+  name: string;
+  /** The heading, beside the collapse arrow. */
+  title: string;
+  /** What collapsing hides. Without it there is no heading or arrow either. */
+  children?: ReactNode;
+  /** Shown below, collapsed or not. */
+  after?: ReactNode;
 }
 
-export default function ExpandView({
-  name,
-  title,
-  children,
-  after
-}: ExpandViewProps): React.JSX.Element {
+/**
+ * A sidebar section whose heading collapses and expands its content. It
+ * starts expanded and keeps its state for as long as it stays mounted.
+ */
+export default function ExpandView({ name, title, children, after }: ExpandViewProps): React.JSX.Element {
   const [expanded, setExpanded] = useState(true);
-  const classNameBase = name.replace(" ", "-");
+  const classNameBase = name.replace(/\s+/g, "-");
 
   return (
     <div className={`${classNameBase} expand-view`}>
@@ -27,7 +31,6 @@ export default function ExpandView({
             aria-label={expanded ? `Collapse ${name}` : `Expand ${name}`}
             title={expanded ? "Collapse" : "Expand"}
             onClick={() => setExpanded((open) => !open)}
-            disabled={!children}
           >
             <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
             <h2>{title}</h2>

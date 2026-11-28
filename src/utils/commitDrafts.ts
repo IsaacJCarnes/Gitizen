@@ -8,6 +8,7 @@ export interface CommitDraft {
 
 const DRAFTS_KEY = "gitizen.commitDrafts";
 
+/** Every saved draft by repository path; none when nothing valid is saved. */
 function loadDrafts(): Record<string, CommitDraft> {
   try {
     const saved: unknown = JSON.parse(readStorage(DRAFTS_KEY) ?? "null");
