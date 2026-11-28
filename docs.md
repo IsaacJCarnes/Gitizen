@@ -1,7 +1,7 @@
 # Gitizen
 
 Gitizen is a desktop Git client built with Tauri (Rust backend) and a React + TypeScript UI.
-The goal is feature parity with tools like GitHub Desktop and GitKraken.
+The goal is feature parity with popular desktop Git clients.
 
 ## Features so far
 
@@ -22,7 +22,7 @@ The goal is feature parity with tools like GitHub Desktop and GitKraken.
 - The token never reaches the UI: the backend asks the credential helper for it and calls GitHub's REST API itself.
 
 ### Remotes and syncing
-- The header's sync buttons work like GitHub Desktop's:
+- The header's sync buttons work the way most desktop Git clients' do:
   - **Publish repository** while the repository has no remote. It opens a modal that either creates the repository on the signed-in GitHub account (name, optional description, private or public; see GitHub account), which adds it as `origin` and pushes the current branch, or adds an existing repository's URL as a remote. There is no **Fetch** button while there is no remote.
   - Creating the repository from a branch other than `main` (or `master`) shows a warning in that modal, since only that branch is pushed and it becomes the repository's default branch. **Publish branch** to a remote that has no branches yet asks the same, offering to switch to main first.
   - With several remotes and none named `origin`, **Connect origin** replaces **Publish branch** and opens the modal on adding an existing remote.
@@ -36,7 +36,7 @@ The goal is feature parity with tools like GitHub Desktop and GitKraken.
 
 ### Branches
 - The branch button in the header opens a list of local branches with a search box that filters them as you type. Click a branch (or press Enter on the first match) to check it out. Each branch shows how far it is ahead of (↑) and behind (↓) the checked-out branch. A new repository's unborn branch is listed too, and a detached HEAD shows as **Detached HEAD**.
-- Switching branches (from that list or a commit's menu) with uncommitted changes first asks what to do with them, like GitHub Desktop: **Leave on <branch>** stashes them (untracked files too) in that branch's stash, to pop when you come back, or **Bring to <branch>** carries them over. When the other branch changes some of the same files, the changes go over through a stash that is applied there and dropped; if they change the same lines, it stops on conflicts for the conflict editor, like popping a stash. Resolving keeps the merged changes on the new branch; cancelling leaves you there with a clean tree and your changes kept as the old branch's stash. Leaving them on a branch that already has a stash adds them to it, which may stop on conflicts like any stash (see Stashing); then the switch doesn't happen.
+- Switching branches (from that list or a commit's menu) with uncommitted changes first asks what to do with them, as other desktop Git clients do: **Leave on <branch>** stashes them (untracked files too) in that branch's stash, to pop when you come back, or **Bring to <branch>** carries them over. When the other branch changes some of the same files, the changes go over through a stash that is applied there and dropped; if they change the same lines, it stops on conflicts for the conflict editor, like popping a stash. Resolving keeps the merged changes on the new branch; cancelling leaves you there with a clean tree and your changes kept as the old branch's stash. Leaving them on a branch that already has a stash adds them to it, which may stop on conflicts like any stash (see Stashing); then the switch doesn't happen.
 - Right-click a branch in that list, or a branch's tip in the history, to **Rename** it (only the local branch; the name is checked with `git check-ref-format`) or **Delete** it. The checked-out branch can't be deleted. A branch with commits the current branch doesn't have says how many, and is deleted anyway (forced) once confirmed.
 - In the history, a branch with commits the current branch lacks can also be brought into it:
   - **Merge … into …**: a merge commit, or a fast-forward when possible.
@@ -142,9 +142,10 @@ Right-click any commit in the history for:
 - Line staging is off while whitespace is hidden, because the index is rebuilt from the full diff. If the file changed since its diff was shown, the change is refused instead of hitting the wrong lines.
 
 ### General
-- Light and dark themes follow the operating system setting. Every colour lives in `src/styles/theme.css` as a CSS variable, so a theme only overrides those (setting `data-theme="light"` or `"dark"` on `<html>` forces one).
+- Light and dark themes follow the operating system setting until one is picked from the default right-click menu (**Switch to dark theme** / **Switch to light theme**), which is then remembered (localStorage, key `gitizen.theme`). Every colour lives in `src/styles/theme.css` as a CSS variable, so a theme only overrides those (setting `data-theme="light"` or `"dark"` on `<html>` forces one).
 - Git errors pop up in a modal with git's message instead of failing silently. The modal stays until dismissed (OK, Escape or a click outside), and offers an action when one can fix the problem.
 - Drag the sidebar's right edge to make it wider (it never gets narrower than its default 320px, and always leaves the main panel 360px). The arrow keys move a focused edge, Home or a double-click resets it, and the width is remembered between runs.
+- Right-clicking anywhere that has no menu of its own opens Gitizen's default menu instead of the webview's: **Refresh** (refreshes the open repository, or reloads the start screen) and the theme switch, plus **Copy** when text is selected. Text fields keep the system menu for cut, copy and paste.
 - Right-click menus close on a click outside, Escape, scrolling or the window losing focus, and stay inside the window. Items with a submenu open it on hover, click or the right arrow key.
 - The commands set up for AI commit messages, AI conflict resolving and the external merge tool are saved in `settings.json` in the app's config folder.
 
@@ -220,10 +221,10 @@ src/                     UI (React)
                          (history.ts), diff line parsing (diffLines.ts) and hunks, gaps and line groups (diffHunks.ts), conflict text, GitHub links, tri-state checkbox logic,
                          formatting, loading in effects (`loadUnlessCancelled`, `loadOrReset`, `attempt`),
                          localStorage (storage.ts, and the per-repository commit drafts in commitDrafts.ts),
-                         error normalising, branch badge colours (branchColors.ts)
+                         error normalising, branch badge colours (branchColors.ts), the saved light/dark theme (theme.ts)
   pages/GitizenView/     Top-level page layout
   components/
-    common/              Reusable pieces: DiffView (with DiffBlock drawing its lines, Unified or Split), FileListItem, TriStateCheckbox, ContextMenu, the
+    common/              Reusable pieces: DiffView (with DiffBlock drawing its lines, Unified or Split), FileListItem, TriStateCheckbox, ContextMenu, DefaultContextMenu (the right-click menu everywhere else: refresh and theme), the
                          modals (ActionModal, ConfirmModal, FormModal, CommandModal, DiscardConfirm), and
                          `useMessageFields` (summary and description fields for dialogs that write a commit message)
     Branches/            Branch menu entries and the rename, delete and squash dialogs

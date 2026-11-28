@@ -6,6 +6,7 @@ import RepoPanel from "../../components/RepoPanel/RepoPanel";
 import RepoSidebar from "../../components/RepoSidebar/RepoSidebar";
 import ErrorModal from "../../components/ErrorModal/ErrorModal";
 import SwitchBranchModal from "../../components/Branches/SwitchBranchModal";
+import DefaultContextMenu from "../../components/common/DefaultContextMenu";
 import { useResizableWidth } from "../../hooks/useResizableWidth";
 
 /** The sidebar's narrowest (and default) width, in pixels. */
@@ -17,7 +18,8 @@ const PANEL_MIN = 360;
  * Top-level page. Shows the start screen until a repository is open, then
  * the header and the sidebar + main panel layout, with a handle between them
  * that drags the sidebar wider. The error modal sits on top of either one
- * when an operation fails.
+ * when an operation fails, and right-clicks that open no other menu get
+ * the default one (refresh and theme).
  */
 export default function GitizenView(): React.JSX.Element {
   const { repo } = useGitOperationsContext();
@@ -50,6 +52,7 @@ export default function GitizenView(): React.JSX.Element {
         <EmptyRepositoryView />
       )}
       <ErrorModal />
+      <DefaultContextMenu />
     </>
   );
 }

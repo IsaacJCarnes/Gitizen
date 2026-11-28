@@ -1,6 +1,6 @@
 [package]
 name = "gitizen"
-version = "0.0.0"
+version = "1.0.0"
 description = "A desktop Git client"
 edition = "2021"
 
@@ -25,3 +25,9 @@ ts-rs = "12"
 [dev-dependencies]
 # Mock runtime for calling commands through the real IPC layer in tests.
 tauri = { version = "2", features = ["test"] }
+
+[profile.release]
+# Smaller, faster release binary (slower to compile; dev builds are unaffected).
+lto = true
+codegen-units = 1
+strip = true
