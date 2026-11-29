@@ -1,9 +1,11 @@
 //! The repository the window currently has open, plus small helpers for
 //! validating UI input and finding a commit's first parent.
 
+use ts_rs::TS;
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 
@@ -11,10 +13,10 @@ use super::runner::run_git;
 
 /// Why a folder could not be opened. Serialised for the UI as
 /// `{ "kind": "notARepository", "path", "message" }` or
-/// `{ "kind": "failed", "message" }` (see `OpenRepositoryError` in
-/// `shared/ipc.ts`), so the UI can offer to create a repository instead of
+/// `{ "kind": "failed", "message" }` (`OpenRepositoryError` in TypeScript), so the UI can offer to create a repository instead of
 /// only showing the message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, rename = "OpenRepositoryError")]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OpenError {
     /// The folder exists but is not inside a git work tree.
@@ -52,17 +54,25 @@ impl From<OpenError> for String {
 pub struct OpenRepository(Mutex<Option<PathBuf>>);
 
 impl OpenRepository {
-    /// Opens `directory` as the current repository.
-    /// Fails with `OpenError::NotARepository` if the folder is not inside a
-    /// git work tree.
-    pub fn open(&self, directory: PathBuf) -> Result<(), OpenError> {
-        if !is_work_tree(&directory) {
+    /// Opens the work tree `directory` is in as the current repository and
+    /// returns its top folder, which is `directory` itself unless a folder
+    /// inside the repository was picked. Fails with
+    /// `OpenError::NotARepository` if the folder is not inside a work tree.
+    pub fn open(&self, directory: PathBuf) -> Result<PathBuf, OpenError> {
+        let root = is_work_tree(&directory).then(|| work_tree_root(&directory)).flatten();
+        let Some(root) = root else {
             return Err(OpenError::NotARepository {
                 path: directory.to_string_lossy().into_owned(),
                 message: "That folder is not a git repository".into(),
             });
-        }
-        *self.slot()? = Some(directory);
+        };
+        *self.slot()? = Some(root.clone());
+        Ok(root)
+    }
+
+    /// Forgets the open repository, e.g. once its folder was removed.
+    pub fn close(&self) -> Result<(), String> {
+        *self.slot()? = None;
         Ok(())
     }
 
@@ -71,6 +81,7 @@ impl OpenRepository {
         self.slot()?.clone().ok_or_else(|| "No repository open".to_string())
     }
 
+    /// The locked slot holding the open repository's folder.
     fn slot(&self) -> Result<MutexGuard<'_, Option<PathBuf>>, String> {
         self.0.lock().map_err(|_| "Repository state is unavailable".to_string())
     }
@@ -109,12 +120,30 @@ pub fn has_commits(dir: &Path) -> bool {
     run_git(dir, ["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok()
 }
 
-/// Where `name` (e.g. "MERGE_HEAD") is in the git folder. `--git-path`
-/// resolves inside worktrees and custom git dirs too; the printed path is
-/// relative to `dir` (or absolute), so it is joined on.
+/// The repository's git folder (a linked worktree's own one, not the
+/// common one), as an absolute path. Asked of git once per folder and then
+/// remembered, since every refresh looks in it several times; asked again
+/// if the remembered folder is gone (the repository was deleted or moved).
+pub fn git_dir(dir: &Path) -> Result<PathBuf, String> {
+    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    let remembered = known.lock().ok().and_then(|known| known.get(dir).cloned());
+    if let Some(git_dir) = remembered.filter(|git_dir| git_dir.is_dir()) {
+        return Ok(git_dir);
+    }
+    let git_dir = PathBuf::from(run_git(dir, ["rev-parse", "--absolute-git-dir"])?.trim());
+    if let Ok(mut known) = known.lock() {
+        known.insert(dir.to_path_buf(), git_dir.clone());
+    }
+    Ok(git_dir)
+}
+
+/// Where `name` (e.g. "MERGE_HEAD") is in the git folder. Only for files
+/// each worktree keeps for itself (the state of a stopped operation,
+/// Gitizen's own notes), which is everything Gitizen reads there; shared
+/// ones such as refs would need `git rev-parse --git-path`.
 pub fn git_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
-    let path = run_git(dir, ["rev-parse", "--git-path", name])?;
-    Ok(dir.join(path.trim()))
+    Ok(git_dir(dir)?.join(name))
 }
 
 /// The text of file `name` in the git folder, or None if it can't be read.
@@ -127,6 +156,18 @@ pub fn is_work_tree(directory: &Path) -> bool {
     run_git(directory, ["rev-parse", "--is-inside-work-tree"])
         .map(|output| output.trim() == "true")
         .unwrap_or(false)
+}
+
+/// The top folder of the work tree `directory` is in. git prints paths
+/// (in `git status`, diffs) from there but reads the paths it is given from
+/// the folder it runs in, so commands must run at the top for the two to
+/// agree. Worked out from `directory` rather than taken from
+/// `--show-toplevel`, which on Windows would turn its separators into "/".
+fn work_tree_root(directory: &Path) -> Option<PathBuf> {
+    // The path from the top down to `directory`, e.g. "src/ui/" ("" at the top).
+    let prefix = run_git(directory, ["rev-parse", "--show-prefix"]).ok()?;
+    let depth = prefix.trim().split('/').filter(|part| !part.is_empty()).count();
+    directory.ancestors().nth(depth).map(Path::to_path_buf)
 }
 
 /// Runs `git init` in `directory`, which must be an existing folder that is
@@ -216,8 +257,11 @@ mod tests {
         init_repository(&dir).unwrap();
         assert_eq!(current_branch(&dir).as_deref(), Some("main"));
         assert!(init_repository(&dir).unwrap_err().contains("already"));
-        repo.open(dir.clone()).unwrap();
+        assert_eq!(repo.open(dir.clone()).unwrap(), dir);
         assert_eq!(repo.require().unwrap(), dir);
+        // A folder inside the repository opens the whole repository.
+        std::fs::create_dir_all(dir.join("src").join("ui")).unwrap();
+        assert_eq!(repo.open(dir.join("src").join("ui")).unwrap(), dir);
         assert!(init_repository(&dir.join("missing")).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);

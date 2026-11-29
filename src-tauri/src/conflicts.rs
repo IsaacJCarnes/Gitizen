@@ -4,6 +4,7 @@
 //! one, open an external merge tool, take one side, mark a file resolved,
 //! and continue or abort the operation.
 
+use ts_rs::TS;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -18,7 +19,8 @@ use crate::util::{blocking, unique_temp_dir, write_keeping_line_endings};
 
 /// An operation that is in progress because it stopped part way, usually
 /// on a conflict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     Merge,
@@ -49,7 +51,8 @@ impl Operation {
 }
 
 /// A file git couldn't merge by itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictFile {
     pub path: String,
@@ -63,7 +66,8 @@ pub struct ConflictFile {
 
 /// The repository's conflict state. `operation` is None when nothing is in
 /// progress; `files` lists only files still unresolved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct ConflictState {
     pub operation: Option<Operation>,
     pub files: Vec<ConflictFile>,
@@ -72,10 +76,11 @@ pub struct ConflictState {
     pub message: Option<String>,
     /// What is being brought in, e.g. "side" for `git merge side`: a branch
     /// pointing at it if there is one, else git's name for the commit
-    /// ("side~2") or its short hash. None when nothing is in progress.
+    /// ("side~2") or its short hash. For a rebase, the branch being rebased,
+    /// whose commits are replayed. None when nothing is in progress.
     pub incoming: Option<String>,
-    /// The branch it is being brought into (for a rebase, the branch being
-    /// rebased), or the short hash of a detached HEAD.
+    /// The branch it is being brought into (for a rebase, the commit it is
+    /// replayed onto), or the short hash of a detached HEAD.
     pub current: Option<String>,
     /// For a rebase, which of its commits it is on, e.g. 2 of 3. None
     /// otherwise.
@@ -83,7 +88,8 @@ pub struct ConflictState {
 }
 
 /// How far a rebase has got: it is replaying commit `current` of `total`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct RebaseStep {
     pub current: u32,
     pub total: u32,
@@ -102,13 +108,17 @@ fn rebase_step(dir: &Path) -> Option<RebaseStep> {
     Some(RebaseStep { current, total })
 }
 
-#[tauri::command]
-pub async fn conflicts(repo: Repo<'_>) -> Result<ConflictState, String> {
-    conflicts_in(&repo.require()?)
+/// The conflict state on its own (the UI gets it with the rest of
+/// `repository_state`).
+#[cfg(test)]
+pub(crate) fn conflicts_in(dir: &Path) -> Result<ConflictState, String> {
+    Ok(conflict_state(dir, conflicted_files(dir)?))
 }
 
-pub(crate) fn conflicts_in(dir: &Path) -> Result<ConflictState, String> {
-    let files = conflicted_files(dir)?
+/// The conflict state, given the unmerged files (from `parse_unmerged`),
+/// so a refresh that already ran `git status` needn't run it again.
+pub(crate) fn conflict_state(dir: &Path, unmerged: Vec<(String, String)>) -> ConflictState {
+    let files = unmerged
         .into_iter()
         .map(|(path, code)| {
             let has_markers = std::fs::read(dir.join(&path))
@@ -124,7 +134,7 @@ pub(crate) fn conflicts_in(dir: &Path) -> Result<ConflictState, String> {
         None => (None, None),
     };
     let step = (operation == Some(Operation::Rebase)).then(|| rebase_step(dir)).flatten();
-    Ok(ConflictState { operation, files, message, incoming, current, step })
+    ConflictState { operation, files, message, incoming, current, step }
 }
 
 /// Names the incoming and current sides of a stopped operation.
@@ -133,6 +143,10 @@ fn branch_names(dir: &Path, operation: Operation) -> (Option<String>, Option<Str
         // The branch's stash merges into the changes being added to it, or
         // into the branch when popping.
         Operation::Stash => return (Some("stash".into()), Some("your changes".into())),
+        // Popping onto uncommitted changes merges those back into the stash.
+        Operation::StashPop if crate::stash::pop_set_aside_changes(dir) => {
+            return (Some("your changes".into()), Some("stash".into()))
+        }
         Operation::StashPop => return (Some("stash".into()), current_branch(dir)),
         _ => {}
     }
@@ -142,23 +156,28 @@ fn branch_names(dir: &Path, operation: Operation) -> (Option<String>, Option<Str
         let first = text.lines().next()?.trim().to_string();
         (!first.is_empty()).then_some(first)
     };
-    // A rebase keeps the branch being rebased and the commit it is replayed
-    // onto in its state folder; HEAD itself is detached meanwhile.
-    let rebase_file = |file: &str| read(&format!("rebase-merge/{file}")).or_else(|| read(&format!("rebase-apply/{file}")));
-    let (incoming_hash, current) = match operation {
-        Operation::Merge => (read("MERGE_HEAD"), None),
-        Operation::CherryPick => (read("CHERRY_PICK_HEAD"), None),
-        Operation::Revert => (read("REVERT_HEAD"), None),
+    if operation == Operation::Rebase {
+        // A rebase keeps the branch being rebased and the commit it is
+        // replayed onto in its state folder. HEAD is detached on top of
+        // `onto` meanwhile, so `onto` is the current side (index stage 2,
+        // `--ours`) and the branch's replayed commits are the incoming side
+        // (stage 3, `--theirs`), matching what the conflict editor shows.
+        let rebase_file =
+            |file: &str| read(&format!("rebase-merge/{file}")).or_else(|| read(&format!("rebase-apply/{file}")));
+        let branch = rebase_file("head-name").map(|name| name.trim_start_matches("refs/heads/").to_string());
+        let onto = rebase_file("onto").map(|hash| commit_name(dir, &hash, branch.as_deref()));
+        return (branch, onto);
+    }
+    let incoming_hash = match operation {
+        Operation::Merge => read("MERGE_HEAD"),
+        Operation::CherryPick => read("CHERRY_PICK_HEAD"),
+        Operation::Revert => read("REVERT_HEAD"),
         // SQUASH_MSG lists the squashed commits, newest (the branch tip) first.
-        Operation::Squash => (squashed_tip(dir), None),
-        Operation::Stash | Operation::StashPop => (None, None),
-        Operation::Rebase => (
-            rebase_file("onto"),
-            rebase_file("head-name").map(|name| name.trim_start_matches("refs/heads/").to_string()),
-        ),
+        Operation::Squash => squashed_tip(dir),
+        Operation::Stash | Operation::StashPop | Operation::Rebase => None,
     };
-    // Otherwise the checked-out branch, or the short hash of a detached HEAD.
-    let current = current.or_else(|| current_branch(dir)).or_else(|| {
+    // The checked-out branch, or the short hash of a detached HEAD.
+    let current = current_branch(dir).or_else(|| {
         run_git(dir, ["rev-parse", "--short", "HEAD"]).ok().map(|hash| hash.trim().to_string())
     });
     let incoming = incoming_hash.map(|hash| commit_name(dir, &hash, current.as_deref()));
@@ -216,8 +235,9 @@ pub(crate) fn conflicted_files(dir: &Path) -> Result<Vec<(String, String)>, Stri
     Ok(parse_unmerged(&output))
 }
 
-/// Picks the unmerged entries out of `git status --porcelain=v1 -z` output.
-fn parse_unmerged(output: &str) -> Vec<(String, String)> {
+/// Picks the unmerged entries out of `git status --porcelain=v1 -z` output
+/// (with or without `--branch` and untracked files).
+pub(crate) fn parse_unmerged(output: &str) -> Vec<(String, String)> {
     const UNMERGED: [&str; 7] = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"];
     let mut entries = output.split('\0').filter(|entry| !entry.is_empty());
     let mut files = Vec::new();
@@ -269,6 +289,15 @@ pub(crate) fn operation_in(dir: &Path) -> Option<Operation> {
     }
 }
 
+/// Fails while a merge, rebase, stash operation or the like is stopped,
+/// which `doing` (e.g. "resetting") would get mixed into.
+pub(crate) fn require_no_operation(dir: &Path, doing: &str) -> Result<(), String> {
+    match operation_in(dir) {
+        Some(operation) => Err(format!("Finish or abort the {} in progress before {doing}.", operation.git_name())),
+        None => Ok(()),
+    }
+}
+
 /// For operations that can stop on a conflict (pull, cherry-pick, continue):
 /// stopping with unmerged files isn't a failure, since the conflict editor
 /// takes over from there. Other errors pass through.
@@ -290,7 +319,8 @@ fn require_conflicted(dir: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 /// What the conflict editor shows for one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictVersions {
     /// Both sides merged by git, with each conflict between `<<<<<<< current`,
@@ -304,11 +334,14 @@ pub struct ConflictVersions {
     pub binary: bool,
 }
 
+/// Both sides of conflicted file `path` merged with conflict markers, and
+/// the file as it is now (see `ConflictVersions`).
 #[tauri::command]
 pub async fn conflict_versions(repo: Repo<'_>, path: String) -> Result<ConflictVersions, String> {
     versions_in(&repo.require()?, &path)
 }
 
+/// `conflict_versions` in the repository at `dir`.
 fn versions_in(dir: &Path, path: &str) -> Result<ConflictVersions, String> {
     let file = require_conflicted(dir, path)?;
     let working = std::fs::read(&file).ok();
@@ -368,18 +401,22 @@ pub async fn save_conflict_resolution(repo: Repo<'_>, path: String, text: String
     save_in(&repo.require()?, &path, &text)
 }
 
+/// `save_conflict_resolution` in the repository at `dir`.
 fn save_in(dir: &Path, path: &str, text: &str) -> Result<(), String> {
     // The editor works in "\n"; a file checked out with CRLF keeps CRLF.
     write_keeping_line_endings(&require_conflicted(dir, path)?, text)
 }
 
 /// How to settle one conflicted file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum Resolution {
-    /// Keep the version from the branch you were on ("ours").
+    /// Keep the current side's version ("ours"; during a rebase, the commit
+    /// being replayed onto).
     Ours,
-    /// Take the version being merged in ("theirs").
+    /// Take the incoming side's version ("theirs"; during a rebase, the
+    /// branch's own commit).
     Theirs,
     /// Keep the file as it is in the working tree (already edited or saved).
     AsIs,
@@ -391,6 +428,7 @@ pub async fn resolve_conflict(repo: Repo<'_>, path: String, resolution: Resoluti
     resolve_in(&repo.require()?, &path, resolution)
 }
 
+/// `resolve_conflict` in the repository at `dir`.
 fn resolve_in(dir: &Path, path: &str, resolution: Resolution) -> Result<(), String> {
     let file = require_conflicted(dir, path)?;
     let side = match resolution {
@@ -421,6 +459,7 @@ pub async fn continue_operation(repo: Repo<'_>) -> Result<(), String> {
     continue_in(&repo.require()?)
 }
 
+/// `continue_operation` in the repository at `dir`.
 pub(crate) fn continue_in(dir: &Path) -> Result<(), String> {
     if !conflicted_files(dir)?.is_empty() {
         return Err("Resolve every conflicted file first.".into());
@@ -447,6 +486,7 @@ pub async fn abort_operation(repo: Repo<'_>) -> Result<(), String> {
     abort_in(&repo.require()?)
 }
 
+/// `abort_operation` in the repository at `dir`.
 pub(crate) fn abort_in(dir: &Path) -> Result<(), String> {
     match operation_in(dir).ok_or("Nothing is in progress")? {
         // A squash merge has no MERGE_HEAD for `merge --abort`; this is what
@@ -479,6 +519,9 @@ pub async fn ai_resolve_conflict(
     blocking(move || ai_resolve_in(&dir, &path, &command)).await
 }
 
+/// `ai_resolve_conflict` in the repository at `dir`, with the saved
+/// `command`: builds the prompt from the re-merged file and cleans up the
+/// answer (see `clean_resolution`).
 fn ai_resolve_in(dir: &Path, path: &str, command: &str) -> Result<String, String> {
     let versions = versions_in(dir, path)?;
     if versions.binary {
@@ -533,7 +576,8 @@ fn clean_resolution(output: &str, final_newline: bool) -> Result<String, String>
 }
 
 /// Which external tool `open_in_merge_tool` used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum ExternalTool {
     /// git's configured merge tool (`git mergetool`), which was waited for.
@@ -606,6 +650,7 @@ fn quote_path(file: &Path) -> String {
     format!("'{}'", file.display().to_string().replace('\'', r"'\''"))
 }
 
+/// The system's plain text editor, opening `file`.
 #[cfg(windows)]
 fn default_editor(file: &Path) -> Command {
     let mut command = Command::new("notepad");
@@ -613,6 +658,7 @@ fn default_editor(file: &Path) -> Command {
     command
 }
 
+/// The system's plain text editor, opening `file`.
 #[cfg(target_os = "macos")]
 fn default_editor(file: &Path) -> Command {
     let mut command = Command::new("open");
@@ -620,6 +666,7 @@ fn default_editor(file: &Path) -> Command {
     command
 }
 
+/// The system's plain text editor, opening `file`.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn default_editor(file: &Path) -> Command {
     let mut command = Command::new("xdg-open");

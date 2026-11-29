@@ -35,6 +35,8 @@ pub async fn can_edit_file(repo: Repo<'_>, path: String) -> Result<bool, String>
     Ok(can_edit_in(&repo.require()?, &path))
 }
 
+/// `can_edit_file` in the repository at `dir`: an editable file (see
+/// `editable_file`) of at most `MAX_EDIT_BYTES` with no NUL byte in its start.
 fn can_edit_in(dir: &Path, path: &str) -> bool {
     let Ok(file) = editable_file(dir, path) else {
         return false;
@@ -54,6 +56,7 @@ pub async fn working_file(repo: Repo<'_>, path: String) -> Result<String, String
     working_file_in(&repo.require()?, &path)
 }
 
+/// `working_file` in the repository at `dir`.
 fn working_file_in(dir: &Path, path: &str) -> Result<String, String> {
     if !can_edit_in(dir, path) {
         // Says why: missing, outside the repository, or not editable text.
@@ -72,6 +75,7 @@ pub async fn save_working_file(repo: Repo<'_>, path: String, text: String) -> Re
     save_in(&repo.require()?, &path, &text)
 }
 
+/// `save_working_file` in the repository at `dir`.
 fn save_in(dir: &Path, path: &str, text: &str) -> Result<(), String> {
     write_keeping_line_endings(&editable_file(dir, path)?, text)
 }

@@ -2,14 +2,16 @@
   padding: 0;
   width: min(440px, calc(100vw - 48px));
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+  box-shadow: var(--shadow-modal);
+  /* Modals opened from centred screens (like the start screen) still read left to right. */
+  text-align: left;
 }
 
 .action-modal::backdrop {
-  background: rgb(0 0 0 / 0.35);
+  background: var(--backdrop);
 }
 
 .action-modal-content {
@@ -26,6 +28,10 @@
 .action-modal-body {
   max-height: 50vh;
   overflow: auto;
+  /* Room for focus outlines, which the scrolling would otherwise clip at
+     the edges; the negative margin keeps the content where it was. */
+  padding: 3px;
+  margin: -3px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -39,7 +45,7 @@
 }
 
 .action-modal-body code {
-  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 12px/1.45 var(--font-mono);
 }
 
 .action-modal footer {
@@ -51,16 +57,51 @@
 /* A one-line command typed into a modal, e.g. the AI command. */
 .action-modal .command-input {
   width: 100%;
-  box-sizing: border-box;
   margin-bottom: 8px;
-  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 12px/1.45 var(--font-mono);
 }
 
-/* The "don't warn me again" tick box under a discard warning. */
-.action-modal .discard-dont-ask {
+/* A tick box under a modal's text, e.g. "don't warn me again" under a discard warning. */
+.action-modal .discard-dont-ask,
+.action-modal .modal-check {
   display: flex;
   align-items: center;
   gap: 6px;
   color: var(--mute);
   font-size: 12.5px;
+}
+
+/* A form inside a modal: labelled fields stacked with hints between. */
+.modal-form {
+  display: grid;
+  gap: 10px;
+  white-space: normal;
+}
+
+.modal-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.modal-form label.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Radio buttons side by side, e.g. Publish's two ways to add a remote. */
+.modal-form .modal-form-choices {
+  display: flex;
+  gap: 16px;
+}
+
+/* A field and its button on one line, e.g. a folder and Browse. */
+.modal-form .field-row {
+  display: flex;
+  gap: 6px;
+}
+
+.modal-form .field-row input {
+  flex: 1;
+  min-width: 0;
 }

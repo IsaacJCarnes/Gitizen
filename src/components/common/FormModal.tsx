@@ -34,6 +34,7 @@ export default function FormModal({
 }: FormModalProps): React.JSX.Element {
   const [working, setWorking] = useState(false);
 
+  /** Runs `onSubmit` once the form is ready, closing the modal when it worked. */
   const submit = async (): Promise<void> => {
     if (!ready || working) return;
     setWorking(true);

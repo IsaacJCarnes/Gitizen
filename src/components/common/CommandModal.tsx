@@ -76,6 +76,7 @@ export default function CommandModal({
 }: CommandModalProps): React.JSX.Element {
   const { title, label, placeholder, body, footnote } = COPY[which];
   const [command, setCommand] = useState(initialCommand);
+  /** Saves the command line as typed, trimmed. */
   const save = (): void => onSave(command.trim());
 
   return (

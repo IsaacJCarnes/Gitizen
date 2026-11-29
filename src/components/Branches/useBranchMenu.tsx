@@ -27,6 +27,10 @@ export function useBranchMenu(): {
   const { branches, status, mergeBranch, rebaseOntoBranch } = useGitOperationsContext();
   const [dialog, setDialog] = useState<BranchDialog | null>(null);
 
+  /**
+   * Menu entries for local branch `name` (none if it no longer exists).
+   * `withMerge` adds bringing it into the current branch.
+   */
   const branchEntries = (name: string, withMerge = true): MenuEntry[] => {
     const branch = branches.find((candidate) => candidate.name === name);
     if (!branch) return [];
@@ -73,6 +77,7 @@ export function useBranchMenu(): {
     return entries;
   };
 
+  /** Closes the open dialog. */
   const close = (): void => setDialog(null);
   let branchDialog: React.JSX.Element | null = null;
   if (dialog?.kind === "rename") branchDialog = <RenameBranchDialog branch={dialog.branch} onDismiss={close} />;

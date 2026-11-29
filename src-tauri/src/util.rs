@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 /// A JSON file in the app's config folder (e.g. the settings or the recent
 /// repositories), kept in Tauri's managed state. A lock serialises reads and
@@ -19,6 +20,7 @@ pub struct ConfigFile<T> {
 }
 
 impl<T: Serialize + DeserializeOwned + Default> ConfigFile<T> {
+    /// The config file called `name`, not read until first used.
     pub(crate) const fn new(name: &'static str) -> Self {
         Self { name, lock: Mutex::new(()), contents: PhantomData }
     }
@@ -44,10 +46,12 @@ impl<T: Serialize + DeserializeOwned + Default> ConfigFile<T> {
         Ok(contents)
     }
 
+    /// Takes the lock that serialises reads and writes of the file.
     fn locked(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.lock.lock().map_err(|_| format!("{} is unavailable", self.name))
     }
 
+    /// Where the file lives: `name` in the app's config folder.
     fn path(&self, app: &AppHandle) -> Result<PathBuf, String> {
         let dir = app.path().app_config_dir().map_err(|error| error.to_string())?;
         Ok(dir.join(self.name))
@@ -64,6 +68,15 @@ impl<T: Serialize + DeserializeOwned + Default> ConfigFile<T> {
 /// valid JSON of the right shape.
 pub(crate) fn parse_config<T: DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
+}
+
+/// Shows the system's folder picker. None if it was cancelled.
+pub(crate) fn pick_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .map(|folder| folder.into_path().map_err(|error| error.to_string()))
+        .transpose()
 }
 
 /// Runs `work` on a blocking thread, so a slow call (the network, an AI

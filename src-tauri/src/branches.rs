@@ -1,8 +1,14 @@
-//! Managing local branches from their right-click menu: renaming and
-//! deleting them, and bringing another branch into the current one by
-//! merging, rebasing onto it, or squashing it into a single commit.
+//! Managing local branches: switching to one with uncommitted changes
+//! (leaving them stashed or bringing them along), and from their
+//! right-click menu renaming and deleting them, and bringing another branch
+//! into the current one by merging, rebasing onto it, or squashing it into
+//! a single commit.
 
+use ts_rs::TS;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Deserialize;
 
 use crate::conflicts::unless_conflicted;
 use crate::git::repository::{
@@ -10,6 +16,8 @@ use crate::git::repository::{
     require_current_branch, Repo,
 };
 use crate::git::runner::run_git;
+use crate::git::types::GitBranch;
+use crate::stash::{bring_in, has_changes, stash_in, StashOutcome};
 
 /// How many commits `branch` has that HEAD doesn't (ahead), and HEAD has
 /// that `branch` doesn't (behind). Both 0 when HEAD has no commits yet.
@@ -23,6 +31,61 @@ pub(crate) fn ahead_behind(dir: &Path, branch: &str) -> (u32, u32) {
     (ahead, behind)
 }
 
+/// Whether this git can't do `%(ahead-behind:...)` (before 2.41), learnt
+/// the first time it refuses, so later refreshes go straight to the old way.
+static NO_AHEAD_BEHIND_FIELD: AtomicBool = AtomicBool::new(false);
+
+/// Local branches, each with how far it is ahead of and behind HEAD. git
+/// 2.41+ counts them all in one `for-each-ref`; older git needs a
+/// `rev-list` per branch, which then run side by side.
+pub(crate) fn branches_in(dir: &Path) -> Result<Vec<GitBranch>, String> {
+    if !NO_AHEAD_BEHIND_FIELD.load(Ordering::Relaxed) {
+        // "<*| >\0<name>\0<ahead> <behind>"; `ahead-behind:HEAD` counts the
+        // branch's own commits first. It fails before the first commit.
+        let format = "--format=%(HEAD)%00%(refname:short)%00%(ahead-behind:HEAD)";
+        match run_git(dir, ["for-each-ref", format, "refs/heads"]) {
+            Ok(output) => return Ok(parse_branches(&output)),
+            Err(error) if error.contains("unknown field name") => {
+                NO_AHEAD_BEHIND_FIELD.store(true, Ordering::Relaxed);
+            }
+            Err(_) => {}
+        }
+    }
+    let output = run_git(dir, ["for-each-ref", "--format=%(HEAD)%(refname:short)", "refs/heads"])?;
+    let names: Vec<&str> = output.lines().filter(|line| !line.is_empty()).collect();
+    Ok(std::thread::scope(|scope| {
+        let counting: Vec<_> = names
+            .iter()
+            .map(|line| {
+                // %(HEAD) is "*" for the checked-out branch and " " otherwise.
+                let (marker, name) = line.split_at(1);
+                (marker == "*", name, scope.spawn(move || ahead_behind(dir, name)))
+            })
+            .collect();
+        counting
+            .into_iter()
+            .map(|(current, name, counts)| {
+                let (ahead, behind) = counts.join().unwrap_or_default();
+                GitBranch { name: name.to_string(), current, ahead, behind }
+            })
+            .collect()
+    }))
+}
+
+/// Parses the `for-each-ref` output `branches_in` asks git 2.41+ for.
+fn parse_branches(output: &str) -> Vec<GitBranch> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\0');
+            let (marker, name, counts) = (fields.next()?, fields.next()?, fields.next().unwrap_or_default());
+            let mut numbers = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
+            let (ahead, behind) = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+            Some(GitBranch { name: name.to_string(), current: marker == "*", ahead, behind })
+        })
+        .collect()
+}
+
 /// Fails unless `name` is an existing local branch.
 fn require_branch<'a>(dir: &Path, name: &'a str) -> Result<&'a str, String> {
     let name = assert_branch_name(name)?;
@@ -32,12 +95,59 @@ fn require_branch<'a>(dir: &Path, name: &'a str) -> Result<&'a str, String> {
         .map_err(|_| format!("There is no branch named {name}"))
 }
 
+/// What happens to uncommitted changes when switching branches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangesOnSwitch {
+    /// Stash them on the branch being left (its one stash), to pop later.
+    Leave,
+    /// Carry them over to the other branch, as `git checkout` does.
+    Bring,
+}
+
+/// Switches to local branch `name`, first doing `changes` with any
+/// uncommitted changes. Leaving them stashes them on the current branch;
+/// if that branch already has a stash and the two conflict, it stops there
+/// ("conflicts", without switching) for the conflict editor, like stashing
+/// does. Bringing them fails, changing nothing, if `name` changes the same
+/// files.
+#[tauri::command]
+pub async fn switch_branch(
+    repo: Repo<'_>,
+    name: String,
+    changes: ChangesOnSwitch,
+) -> Result<StashOutcome, String> {
+    switch_in(&repo.require()?, &name, changes)
+}
+
+/// `switch_branch` in the repository at `dir`.
+fn switch_in(dir: &Path, name: &str, changes: ChangesOnSwitch) -> Result<StashOutcome, String> {
+    let name = require_branch(dir, name)?;
+    let dirty = has_changes(dir, &[])?;
+    if dirty && changes == ChangesOnSwitch::Leave {
+        let current = require_current_branch(dir, "leaving changes on it")?;
+        if stash_in(dir, &format!("Left on {current} when switching to {name}"), &[])? == StashOutcome::Conflicts {
+            return Ok(StashOutcome::Conflicts);
+        }
+    }
+    match run_git(dir, ["checkout", name]) {
+        Ok(_) => Ok(StashOutcome::Done),
+        // `name` changes some of the same files, so git won't carry the
+        // changes over by itself: move them through a stash instead, which
+        // may stop on conflicts for the conflict editor.
+        Err(error) if dirty && error.contains("would be overwritten") => bring_in(dir, name),
+        Err(error) => Err(error),
+    }
+}
+
 /// Renames branch `name` to `new_name`. Its upstream setting moves along.
 #[tauri::command]
 pub async fn rename_branch(repo: Repo<'_>, name: String, new_name: String) -> Result<(), String> {
     rename_in(&repo.require()?, &name, new_name.trim())
 }
 
+/// `rename_branch` in the repository at `dir`.
 fn rename_in(dir: &Path, name: &str, new_name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     let new_name = assert_new_branch_name(dir, new_name)?;
@@ -51,6 +161,7 @@ pub async fn delete_branch(repo: Repo<'_>, name: String, force: bool) -> Result<
     delete_in(&repo.require()?, &name, force)
 }
 
+/// `delete_branch` in the repository at `dir`.
 fn delete_in(dir: &Path, name: &str, force: bool) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     if current_branch(dir).as_deref() == Some(name) {
@@ -67,6 +178,7 @@ pub async fn merge_branch(repo: Repo<'_>, name: String) -> Result<(), String> {
     merge_in(&repo.require()?, &name)
 }
 
+/// `merge_branch` in the repository at `dir`.
 fn merge_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     require_current_branch(dir, "merging")?;
@@ -80,6 +192,7 @@ pub async fn rebase_onto_branch(repo: Repo<'_>, name: String) -> Result<(), Stri
     rebase_in(&repo.require()?, &name)
 }
 
+/// `rebase_onto_branch` in the repository at `dir`.
 fn rebase_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     let current = require_current_branch(dir, "rebasing")?;
@@ -95,6 +208,7 @@ pub async fn squash_merge_branch(repo: Repo<'_>, name: String, message: String) 
     squash_in(&repo.require()?, &name, message.trim())
 }
 
+/// `squash_merge_branch` in the repository at `dir`.
 fn squash_in(dir: &Path, name: &str, message: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     require_current_branch(dir, "squash merging")?;
@@ -108,12 +222,16 @@ fn squash_in(dir: &Path, name: &str, message: &str) -> Result<(), String> {
     match run_git(dir, ["merge", "--squash", name]) {
         Ok(_) => run_git(dir, ["commit", "-m", message]).map(drop),
         Err(error) => {
+            let stopped = unless_conflicted(dir, Err(error));
             // Stopped on conflicts: commit later with this message (git
-            // reads MERGE_MSG first), via the commit form.
-            if let Ok(path) = git_path(dir, "MERGE_MSG") {
-                let _ = std::fs::write(path, format!("{message}\n"));
+            // reads MERGE_MSG first), via the commit form. Any other failure
+            // left no merge behind, so no message is written for one.
+            if stopped.is_ok() {
+                if let Ok(path) = git_path(dir, "MERGE_MSG") {
+                    let _ = std::fs::write(path, format!("{message}\n"));
+                }
             }
-            unless_conflicted(dir, Err(error))
+            stopped
         }
     }
 }
@@ -141,10 +259,93 @@ mod tests {
     }
 
     #[test]
+    fn switches_leaving_or_bringing_changes() {
+        let dir = diverged();
+        let porcelain = || git(&dir, &["status", "--porcelain"]);
+        let stashes = || git(&dir, &["stash", "list"]);
+
+        // Bring: the edit (and a new file) come along to side.
+        std::fs::write(dir.join("base.txt"), "edited\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Done);
+        assert_eq!(current_branch(&dir).as_deref(), Some("side"));
+        assert_eq!(porcelain(), " M base.txt\n?? new.txt\n");
+
+        // Leave: they are stashed on side, and main is clean.
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Leave).unwrap(), StashOutcome::Done);
+        assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+        assert_eq!(porcelain(), "");
+        assert!(stashes().contains("On side: Left on side when switching to main"), "{}", stashes());
+
+        assert!(switch_in(&dir, "missing", ChangesOnSwitch::Bring).is_err());
+
+        // A clean tree just switches, whatever the choice.
+        switch_in(&dir, "side", ChangesOnSwitch::Leave).unwrap();
+        assert_eq!(current_branch(&dir).as_deref(), Some("side"));
+        assert_eq!(stashes().lines().count(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brings_changes_to_files_the_other_branch_changes_too() {
+        use crate::conflicts::{abort_in, conflicts_in, continue_in, Operation};
+
+        // f.txt has five lines; side changes the first, main the last.
+        let dir = new_repo("bring");
+        commit_file(&dir, "f.txt", "1\n2\n3\n4\n5\n");
+        git(&dir, &["checkout", "-q", "-b", "side"]);
+        commit_file(&dir, "f.txt", "one\n2\n3\n4\n5\n");
+        git(&dir, &["checkout", "-q", "main"]);
+        commit_file(&dir, "f.txt", "1\n2\n3\n4\nfive\n");
+
+        // An edit to the middle line comes along, merged with side's change.
+        std::fs::write(dir.join("f.txt"), "1\n2\nthree\n4\nfive\n").unwrap();
+        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Done);
+        assert_eq!(current_branch(&dir).as_deref(), Some("side"));
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n2\nthree\n4\n5\n");
+        assert_eq!(git(&dir, &["stash", "list"]), "");
+
+        // An edit to the line main changed conflicts on the way back.
+        std::fs::write(dir.join("f.txt"), "one\n2\nthree\n4\nFIVE\n").unwrap();
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+        assert_eq!(conflicts_in(&dir).unwrap().operation, Some(Operation::StashPop));
+
+        // Aborting keeps the changes as side's stash; resolving keeps them here.
+        abort_in(&dir).unwrap();
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+        assert!(git(&dir, &["stash", "list"]).contains("On side: Bringing changes to main"));
+        git(&dir, &["checkout", "-q", "side"]);
+        git(&dir, &["stash", "pop", "-q"]);
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Conflicts);
+        std::fs::write(dir.join("f.txt"), "one\n2\nthree\n4\nFIVE\n").unwrap();
+        git(&dir, &["add", "f.txt"]);
+        continue_in(&dir).unwrap();
+        assert_eq!(conflicts_in(&dir).unwrap().operation, None);
+        assert_eq!(git(&dir, &["status", "--porcelain"]), " M f.txt\n");
+        assert_eq!(git(&dir, &["stash", "list"]), "");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn renames_and_deletes_branches() {
         let dir = diverged();
         assert_eq!(ahead_behind(&dir, "side"), (2, 1));
         assert_eq!(ahead_behind(&dir, "main"), (0, 0));
+        // One for-each-ref (git 2.41+) counts the same as a rev-list per branch.
+        let counts = |branches: Vec<GitBranch>| -> Vec<(String, bool, u32, u32)> {
+            branches.into_iter().map(|b| (b.name, b.current, b.ahead, b.behind)).collect()
+        };
+        let expected = vec![("main".to_string(), true, 0, 0), ("side".to_string(), false, 2, 1)];
+        assert_eq!(counts(branches_in(&dir).unwrap()), expected);
+        let output = git(&dir, &["for-each-ref", "--format=%(HEAD)%00%(refname:short)%00%(ahead-behind:HEAD)", "refs/heads"]);
+        assert_eq!(counts(parse_branches(&output)), expected);
+        NO_AHEAD_BEHIND_FIELD.store(true, Ordering::Relaxed);
+        let old_way = branches_in(&dir).unwrap();
+        NO_AHEAD_BEHIND_FIELD.store(false, Ordering::Relaxed);
+        assert_eq!(counts(old_way), expected);
 
         rename_in(&dir, "side", "feature/side").unwrap();
         assert!(require_branch(&dir, "feature/side").is_ok() && require_branch(&dir, "side").is_err());
@@ -210,6 +411,8 @@ mod tests {
         let state = conflicts_in(&dir).unwrap();
         assert_eq!(state.operation, Some(Operation::Rebase));
         assert_eq!(state.step, Some(RebaseStep { current: 1, total: 3 }));
+        // HEAD sits on side (stage 2), and main's commits come in (stage 3).
+        assert_eq!((state.incoming.as_deref(), state.current.as_deref()), (Some("main"), Some("side")));
 
         // Step 1 resolved to side's text: nothing left to commit, so the
         // commit is dropped and the rebase moves on instead of failing.

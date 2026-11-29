@@ -18,30 +18,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.publish-form {
-  display: grid;
-  gap: 10px;
-  white-space: normal;
-}
-
-.publish-form .publish-modes {
-  display: flex;
-  gap: 16px;
-}
-
-.publish-form label {
-  display: grid;
-  gap: 4px;
-}
-
-.publish-form label.inline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.publish-form .hint {
-  margin: 0;
-  color: var(--mute);
-  font-size: 12.5px;
+.publish-warning {
+  color: #b26a00;
 }

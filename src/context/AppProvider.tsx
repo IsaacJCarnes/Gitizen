@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type PropsWithChildren } fro
 import { AppContext, type RepoView } from "./AppContext";
 import { GitOperationsContext } from "./GitOperationsContext";
 import { useGitOperations } from "../hooks/useGitOperations";
+import { useGitHubAccount } from "../hooks/useGitHubAccount";
 import { gitizen } from "../api/gitizen";
 
 /** Provides both the UI state (AppContext) and the git state (GitOperationsContext). */
@@ -26,11 +27,18 @@ export function AppProvider({ children }: PropsWithChildren): React.JSX.Element 
     gitizen.forgetRepo(path).then(setRecentRepos).catch(console.error);
   }, []);
 
+  // After committing everything there is nothing left to diff: show the history.
+  const showHistory = useCallback((): void => setView("history"), []);
+  const operations = useGitOperations({
+    onRepositoryOpened: rememberRepo,
+    onWorkingTreeClean: showHistory,
+  });
+  const github = useGitHubAccount(operations.reportError);
   const appData = useMemo(
-    () => ({ view, setView, recentRepos, forgetRepo, skipDiscardWarning, setSkipDiscardWarning }),
-    [view, recentRepos, forgetRepo, skipDiscardWarning],
+    () => ({ view, setView, recentRepos, forgetRepo, skipDiscardWarning, setSkipDiscardWarning, github }),
+    [view, recentRepos, forgetRepo, skipDiscardWarning, github],
   );
-  const operations = useGitOperations({ onRepositoryOpened: rememberRepo });
+
 
   return (
     <AppContext.Provider value={appData}>

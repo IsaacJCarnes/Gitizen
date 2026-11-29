@@ -1,20 +1,26 @@
 import "./CommitHistory.css";
 import { useMemo } from "react";
-import { useAppContext } from "../../context/AppContext";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
-import type { GitCommit } from "../../../shared/gitTypes";
+import type { BranchStash, GitCommit } from "../../../shared/gitTypes";
 import { buildCommitGraph, laneColor, type GraphNode } from "../../utils/commitGraph";
+import { useBranchColors } from "../../hooks/useBranchColors";
 import { useContextMenu } from "../../hooks/useContextMenu";
+import { branchKey } from "../../utils/branchColors";
 import { pluralize, renamePaths, shortHash } from "../../utils/format";
 import ContextMenu, { type MenuEntry } from "../common/ContextMenu";
 import { useDiscardConfirmation } from "../common/DiscardConfirm";
-import { discardStashRequest, OPERATION_IN_PROGRESS, POP_TITLE, stashItem } from "../Stash/stashMenu";
+import { discardStashRequest, OPERATION_IN_PROGRESS, popLabel, stashItem } from "../Stash/stashMenu";
 import CommitContextMenu from "./CommitContextMenu";
 import CommitGraphCell, { LANE_WIDTH } from "./CommitGraphCell";
 import RefBadge from "./RefBadge";
 
-/** Graph key for the branch's stash row, drawn as its own node. */
-const STASH = "stash" as const;
+/** A stash's row in the history, drawn as a node of its own. */
+interface StashRow {
+  stash: BranchStash;
+}
+
+/** Graph key for a branch's stash row. */
+const stashKey = (stash: BranchStash): string => `stash:${stash.branch}`;
 
 /** Graph key for the "Uncommitted changes" row, which has no real hash. */
 const PENDING = "pending";
@@ -27,13 +33,16 @@ const TRUNK_REFS = [
   { type: "remote", name: "origin/master" },
 ] as const;
 
-/** Hash of the main branch tip, which the graph keeps in the first lane. */
-function findTrunk(commits: GitCommit[]): string | undefined {
-  for (const { type, name } of TRUNK_REFS) {
+/**
+ * The main branch: its tip's hash, which the graph keeps in the first lane,
+ * and its branch name (`main` also for `origin/main`).
+ */
+function findTrunk(commits: GitCommit[]): { hash: string; branch: string } | undefined {
+  for (const ref of TRUNK_REFS) {
     const match = commits.find((commit) =>
-      commit.refs.some((ref) => ref.type === type && ref.name === name),
+      commit.refs.some(({ type, name }) => type === ref.type && name === ref.name),
     );
-    if (match) return match.hash;
+    if (match) return { hash: match.hash, branch: branchKey(ref) ?? ref.name };
   }
   return undefined;
 }
@@ -42,13 +51,18 @@ function findTrunk(commits: GitCommit[]): string | undefined {
  * The commit history as a graph across all branches. When the working tree
  * has changes, an "Uncommitted changes" row sits on top, attached to HEAD.
  * Clicking a row selects it; the sidebar then shows that row's files.
+ * Ctrl+click adds or removes commits and Shift+click selects a range;
+ * several commits show their changes together.
  * Right-clicking a commit opens its menu (undo, amend and so on);
  * right-clicking "Uncommitted changes" offers to stash or discard them all,
  * and right-clicking the stash offers to pop or discard it.
  *
- * The branch's stash is a node of its own, attached to the commit it was
- * made on, in the next lane over (beside the uncommitted changes when
- * there are both). Clicking it shows its first file's changes.
+ * Every branch's stash is a node of its own, attached to the commit it was
+ * made on (or its branch's tip, once that commit was undone or amended), in
+ * a lane of its own. Clicking one shows its first file's changes.
+ *
+ * Double-clicking a local branch's badge checks that branch out. Branch
+ * badges keep their colour once the branch is merged (see `branchColors`).
  */
 export default function CommitHistory(): React.JSX.Element {
   const git = useGitOperationsContext();
@@ -56,67 +70,98 @@ export default function CommitHistory(): React.JSX.Element {
     commits,
     status,
     selectedCommit,
+    selectedCommits,
     selectCommit,
-    branchStash,
+    stashes,
     conflicts,
-    selectStashFile,
-    stashSelected,
+    selectedStash,
     selectStash,
     popStash,
     discardFiles,
+    checkoutBranch,
+    repo,
   } = git;
   const { confirmDiscard, discardDialog } = useDiscardConfirmation();
-  const { setView } = useAppContext();
-  // A commit's menu, or the "Uncommitted changes" row's (null) or the stash's.
-  const { menu, openMenu, closeMenu } = useContextMenu<GitCommit | null | typeof STASH>();
+  // A commit's menu, or the "Uncommitted changes" row's (null) or a stash's.
+  const { menu, openMenu, closeMenu } = useContextMenu<GitCommit | null | StashRow>();
   const changeCount = status?.files.length ?? 0;
   const hasPending = changeCount > 0;
-  const stashBase = branchStash?.base;
 
-  const graph = useMemo(() => {
-    const nodes: GraphNode[] = commits.map(({ hash, parents }) => ({ hash, parents }));
-    let trunk = findTrunk(commits);
-    if (hasPending) {
-      const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
-      nodes.unshift({ hash: PENDING, parents: head ? [head.hash] : [], dashed: true });
-      // Changes on top of main stay in main's lane.
-      if (head && head.hash === trunk) trunk = PENDING;
+  const { rows, graph, placements, trunkBranch } = useMemo(() => {
+    // Each stash sits just above the commit it is attached to; one whose
+    // commit is beyond the loaded history goes at the top, with no line.
+    const loaded = new Set(commits.map((commit) => commit.hash));
+    const stashesAt = new Map<string, BranchStash[]>();
+    for (const stash of stashes) {
+      const at = loaded.has(stash.anchor) ? stash.anchor : "";
+      stashesAt.set(at, [...(stashesAt.get(at) ?? []), stash]);
     }
-    if (stashBase) {
-      // After the uncommitted changes, so it takes the next lane over.
-      nodes.splice(hasPending ? 1 : 0, 0, { hash: STASH, parents: [stashBase], dashed: true });
-    }
-    return buildCommitGraph(nodes, trunk);
-  }, [commits, hasPending, stashBase]);
+    // null stands for the "Uncommitted changes" row.
+    const entries: (GitCommit | null | StashRow)[] = [
+      ...(hasPending ? [null] : []),
+      ...(stashesAt.get("") ?? []).map((stash) => ({ stash })),
+      ...commits.flatMap((commit) => [...(stashesAt.get(commit.hash) ?? []).map((stash) => ({ stash })), commit]),
+    ];
+
+    const trunkRef = findTrunk(commits);
+    let trunk = trunkRef?.hash;
+    const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
+    const nodes = entries.map((entry): GraphNode => {
+      if (entry === null) return { hash: PENDING, parents: head ? [head.hash] : [], dashed: true };
+      if ("stash" in entry) {
+        const { anchor } = entry.stash;
+        // Pushed aside by the uncommitted changes, it keeps its commit's colour.
+        return { hash: stashKey(entry.stash), parents: loaded.has(anchor) ? [anchor] : [], dashed: true, parentColor: true };
+      }
+      return { hash: entry.hash, parents: entry.parents };
+    });
+    // Changes on top of main stay in main's lane, else a stash on main does.
+    const trunkStash = trunk === undefined ? undefined : stashesAt.get(trunk)?.[0];
+    if (hasPending && head && head.hash === trunk) trunk = PENDING;
+    else if (trunkStash) trunk = stashKey(trunkStash);
+    const graph = buildCommitGraph(nodes, trunk);
+    // Each commit's lane and colour, for working out its branches' colours.
+    const placements = new Map(
+      entries.flatMap((entry, index) =>
+        entry && !("stash" in entry) ? [[entry.hash, graph.rows[index]] as const] : [],
+      ),
+    );
+    return { rows: entries, graph, placements, trunkBranch: trunkRef?.branch };
+  }, [commits, hasPending, stashes]);
+  const branchColors = useBranchColors(repo, commits, placements, trunkBranch);
 
   const width = graph.laneCount * LANE_WIDTH;
-  // null stands for the "Uncommitted changes" row and STASH for the stash's.
-  const rows: (GitCommit | null | typeof STASH)[] = [
-    ...(hasPending ? [null] : []),
-    ...(stashBase ? [STASH] : []),
-    ...commits,
-  ];
 
-  const select = (commit: GitCommit | null): void => {
-    if (commit?.hash !== selectedCommit?.hash || stashSelected) selectCommit(commit);
+  const selectedHashes = new Set(selectedCommits.map((commit) => commit.hash));
+
+  /** A click: Ctrl (or Cmd) adds or removes a commit, Shift selects a range. */
+  const select = (commit: GitCommit | null, event: React.MouseEvent): void => {
+    if (commit && (event.ctrlKey || event.metaKey)) return selectCommit(commit, "toggle");
+    if (commit && event.shiftKey) return selectCommit(commit, "range");
+    const already = commit ? selectedCommits.length === 1 && selectedCommit?.hash === commit.hash : !selectedCommit;
+    if (!already || selectedStash) selectCommit(commit);
   };
 
   // Popping, dropping or discarding needs nothing else in progress.
   const busy = conflicts.operation !== null ? OPERATION_IN_PROGRESS : undefined;
-  const stashEntries: MenuEntry[] = [
-    {
-      label: "Pop stash",
-      disabled: Boolean(busy),
-      title: busy ?? POP_TITLE,
-      onSelect: () => void popStash(),
-    },
-    {
-      label: "Discard stash…",
-      disabled: Boolean(busy),
-      title: busy ?? "Delete the stash for good",
-      onSelect: () => confirmDiscard(discardStashRequest(git)),
-    },
-  ];
+  /** Menu entries for `stash`: pop it (onto its own branch) or discard it. */
+  const stashEntries = (stash: BranchStash): MenuEntry[] => {
+    const pop = popLabel(stash, status?.branch);
+    return [
+      {
+        label: pop.label,
+        disabled: Boolean(busy),
+        title: busy ?? pop.title,
+        onSelect: () => void popStash(stash.branch),
+      },
+      {
+        label: "Discard stash…",
+        disabled: Boolean(busy),
+        title: busy ?? "Delete the stash for good",
+        onSelect: () => confirmDiscard(discardStashRequest(git, stash)),
+      },
+    ];
+  };
   const pendingEntries: MenuEntry[] = [
     stashItem(git, [], "all changes"),
     "separator",
@@ -134,16 +179,6 @@ export default function CommitHistory(): React.JSX.Element {
     },
   ];
 
-  /** Shows the working tree, with the stash's first file open. */
-  const openStash = (): void => {
-    selectStash();
-    const first = branchStash?.files[0];
-    if (first) {
-      selectStashFile(first);
-      setView("diff");
-    }
-  };
-
   if (rows.length === 0) {
     return <p className="placeholder">No commits yet.</p>;
   }
@@ -153,21 +188,26 @@ export default function CommitHistory(): React.JSX.Element {
       <ol className="commit-graph">
         {rows.map((entry, index) => {
           const row = graph.rows[index];
-          const color = laneColor(row.lane);
-          if (entry === STASH) {
+          const color = laneColor(row.color);
+          if (entry && "stash" in entry) {
+            const { stash } = entry;
+            const own = stash.branch === status?.branch;
             return (
-              <li key={STASH} className={`pending stash${stashSelected ? " on" : ""}`}>
+              <li
+                key={stashKey(stash)}
+                className={`pending stash${selectedStash?.branch === stash.branch ? " on" : ""}`}
+              >
                 <button
-                  onClick={openStash}
-                  title="Show the stash's changes"
-                  onContextMenu={(event) => openMenu(event, STASH)}
+                  onClick={() => selectStash(stash)}
+                  title={`Show the changes stashed on ${stash.branch}`}
+                  onContextMenu={(event) => openMenu(event, entry)}
                 >
                   <span className="refs" />
                   <CommitGraphCell row={row} width={width} pending />
                   <span className="info">
-                    <b>Stash</b>
+                    <b>{own ? "Stash" : `Stash on ${stash.branch}`}</b>
                     <small>
-                      {branchStash?.message} · {pluralize(branchStash?.files.length ?? 0, "file")}
+                      {stash.message} · {pluralize(stash.files.length, "file")}
                     </small>
                   </span>
                 </button>
@@ -175,9 +215,7 @@ export default function CommitHistory(): React.JSX.Element {
             );
           }
           const commit = entry;
-          const selected = commit
-            ? selectedCommit?.hash === commit.hash
-            : !selectedCommit && !stashSelected;
+          const selected = commit ? selectedHashes.has(commit.hash) : !selectedCommit && !selectedStash;
 
           return (
             <li
@@ -185,16 +223,30 @@ export default function CommitHistory(): React.JSX.Element {
               className={`${commit ? "" : "pending"}${selected ? " on" : ""}`}
             >
               <button
-                onClick={() => select(commit)}
+                onClick={(event) => select(commit, event)}
                 onContextMenu={(event) => openMenu(event, commit)}
               >
                 <span
                   className="refs"
                   title={commit?.refs.map((ref) => ref.name).join(", ")}
                 >
-                  {commit?.refs.map((ref) => (
-                    <RefBadge key={`${ref.type}:${ref.name}`} gitRef={ref} color={color} />
-                  ))}
+                  {commit?.refs.map((ref) => {
+                    const key = branchKey(ref);
+                    // A branch's own colour, else (tags, unknown branches) the commit's.
+                    const own = key === null ? undefined : branchColors[key];
+                    return (
+                      <RefBadge
+                        key={`${ref.type}:${ref.name}`}
+                        gitRef={ref}
+                        color={own === undefined ? color : laneColor(own)}
+                        onCheckout={
+                          ref.type === "branch" && !ref.current
+                            ? () => void checkoutBranch(ref.name)
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
                 </span>
                 <CommitGraphCell row={row} width={width} pending={!commit} />
                 <span className="info">
@@ -219,8 +271,13 @@ export default function CommitHistory(): React.JSX.Element {
         })}
       </ol>
       {menu?.target ? (
-        menu.target === STASH ? (
-          branchStash && <ContextMenu x={menu.x} y={menu.y} entries={stashEntries} onClose={closeMenu} />
+        "stash" in menu.target ? (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            entries={stashEntries(menu.target.stash)}
+            onClose={closeMenu}
+          />
         ) : (
           <CommitContextMenu commit={menu.target} x={menu.x} y={menu.y} onClose={closeMenu} />
         )

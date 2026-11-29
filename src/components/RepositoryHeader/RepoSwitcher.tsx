@@ -1,42 +1,44 @@
 import "./RepoSwitcher.css";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useAppContext } from "../../context/AppContext";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
+import { useDismiss } from "../../hooks/useDismiss";
 import { baseName } from "../../utils/format";
+import CloneModal from "../Clone/CloneModal";
 
 /**
  * The repository name button in the header. Clicking it opens a dropdown of
  * recently opened repositories to switch to, each with a button to remove it
- * from the list, plus "Add new repo…" which shows the folder picker.
+ * from the list, plus "Add new repo…" which shows the folder picker and
+ * "Clone repository…".
  */
 export default function RepoSwitcher(): React.JSX.Element {
-  const { repo, openRepository, openRepositoryAt } = useGitOperationsContext();
-  const { recentRepos, forgetRepo } = useAppContext();
+  const { repo, openRepository, openRepositoryAt, closeRepository } = useGitOperationsContext();
+  const { recentRepos, forgetRepo, setView } = useAppContext();
   const [open, setOpen] = useState(false);
+  const [cloning, setCloning] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Close on a click outside the dropdown or on Escape.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismiss(open, rootRef, setOpen);
 
+  /** Closes the dropdown and opens the repository at `path`. */
   const switchTo = (path: string): void => {
     setOpen(false);
     if (path !== repo) void openRepositoryAt(path);
   };
 
+  // Removing the open repository from the list closes it, back to the start screen.
+  const forget = (path: string): void => {
+    forgetRepo(path);
+    if (path === repo) {
+      setOpen(false);
+      setView("history");
+      void closeRepository();
+    }
+  };
+
+  /** Closes the dropdown and shows the folder picker to open a repository. */
   const addNew = (): void => {
     setOpen(false);
     void openRepository();
@@ -54,7 +56,7 @@ export default function RepoSwitcher(): React.JSX.Element {
         {repo && baseName(repo)} <span aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="repo-switcher-menu" role="menu">
+        <div className="repo-switcher-menu popover" role="menu">
           {recentRepos.length === 0 ? (
             <p className="placeholder">No recent repositories</p>
           ) : (
@@ -74,7 +76,7 @@ export default function RepoSwitcher(): React.JSX.Element {
                     className="repo-switcher-forget"
                     title="Remove from list"
                     aria-label={`Remove ${baseName(path)} from list`}
-                    onClick={() => forgetRepo(path)}
+                    onClick={() => forget(path)}
                   >
                     ×
                   </button>
@@ -83,10 +85,21 @@ export default function RepoSwitcher(): React.JSX.Element {
             </ul>
           )}
           <button className="repo-switcher-add" role="menuitem" onClick={addNew}>
-            + Add new repo…
+            Add local repo...
+          </button>
+          <button
+            className="repo-switcher-add repo-switcher-clone"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setCloning(true);
+            }}
+          >
+            Clone repo...
           </button>
         </div>
       )}
+      {cloning && <CloneModal onDismiss={() => setCloning(false)} />}
     </div>
   );
 }

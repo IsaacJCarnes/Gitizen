@@ -1,0 +1,12 @@
+/* The GitHub account button: avatar and login, or "Sign in to GitHub". */
+.account-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.account-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}

@@ -40,7 +40,6 @@ function groupByPath(files: FileChange[]): ChangedPath[] {
   return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-
 /**
  * One status code per file that doesn't change when the file is staged or
  * unstaged: a new file is "A" whether it is untracked ("?") or added, and a
@@ -53,8 +52,14 @@ function displayCode(entry: ChangedPath): string {
   return entry.staged?.code ?? entry.unstaged?.code ?? "";
 }
 
-/** Checked when fully staged, mixed when only part of the file is staged. */
-function stageState(entry: ChangedPath): CheckState {
+/**
+ * Checked when fully staged, mixed when only part of the file is staged.
+ * A file just ticked or unticked shows that at once (pending), before
+ * git has finished staging it.
+ */
+function stageState(entry: ChangedPath, pending: ReadonlyMap<string, boolean>): CheckState {
+  const ticked = pending.get(entry.path);
+  if (ticked !== undefined) return ticked;
   if (entry.staged && entry.unstaged) return "mixed";
   return Boolean(entry.staged);
 }
@@ -78,6 +83,7 @@ export default function FileChangeList(): React.JSX.Element {
     selectedFile,
     setSelectedFile,
     setFilesStaged,
+    pendingStage,
     conflicts: { operation, files },
     selectedConflict,
     setSelectedConflict,
@@ -96,15 +102,17 @@ export default function FileChangeList(): React.JSX.Element {
   const entries = all.filter((entry) => !conflictByPath.has(entry.path));
   const conflicted = all.filter((entry) => conflictByPath.has(entry.path));
 
-  const states = entries.map(stageState);
+  const states = entries.map((entry) => stageState(entry, pendingStage));
   const fullyStaged = states.filter((state) => state === true).length;
   const allState = combineStates(states);
 
+  /** Opens conflicted `path` in the conflict editor. */
   const openConflict = (path: string): void => {
     setSelectedConflict(path);
     setView("conflict");
   };
 
+  /** Shows the file's diff in the main panel. */
   const open = (entry: ChangedPath): void => {
     // Either entry works: the diff covers staged and unstaged changes alike.
     setSelectedFile(entry.unstaged ?? entry.staged ?? null);
@@ -115,11 +123,13 @@ export default function FileChangeList(): React.JSX.Element {
   // A rename moves in the index as a deletion plus an addition, so both
   // paths are staged or unstaged together.
   const toggle = (entry: ChangedPath) =>
-    setFilesStaged(renamePaths(entry), stageState(entry) !== true);
+    setFilesStaged(renamePaths(entry), stageState(entry, pendingStage) !== true);
 
+  /** Stages every listed file, or unstages them all when all are staged. */
   const toggleAll = () =>
     setFilesStaged(entries.flatMap(renamePaths), allState !== true);
 
+  /** Menu entries for one file, or for every change when `entry` is null. */
   const menuEntries = (entry: ChangedPath | null): MenuEntry[] => {
     if (!entry) {
       const item = stashItem(git, [], "all changes");

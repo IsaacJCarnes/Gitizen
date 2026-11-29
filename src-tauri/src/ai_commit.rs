@@ -7,6 +7,7 @@
 //! system shell (`cmd` on Windows, `sh` elsewhere) so it is written exactly
 //! as it would be in a terminal, and npm shims like `claude.cmd` are found.
 
+use ts_rs::TS;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -34,7 +35,8 @@ If the change needs explaining, add a blank line and then a short description \
 of what changed and why, wrapped at 72 characters.";
 
 /// A commit message split the way the commit form shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export, rename = "GeneratedCommitMessage")]
 pub struct CommitMessage {
     pub summary: String,
     pub description: String,
@@ -67,6 +69,9 @@ fn generate_in(dir: &Path, command: &str) -> Result<CommitMessage, String> {
     parse_message(&output).ok_or_else(|| format!("`{command}` didn't print a commit message."))
 }
 
+/// The prompt sent to the AI command: the instructions, the `--stat`
+/// summary and the staged diff, cut at `MAX_DIFF_BYTES` (on a character
+/// boundary) when it is longer.
 fn build_prompt(stat: &str, diff: &str) -> String {
     let diff = if diff.len() > MAX_DIFF_BYTES {
         let mut end = MAX_DIFF_BYTES;
@@ -163,6 +168,7 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
+/// Reads `pipe` to the end on a thread of its own, as (lossy) UTF-8 text.
 fn read_on_thread(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -183,6 +189,7 @@ pub(crate) fn shell(command: &str) -> Command {
     shell
 }
 
+/// `sh -c <command>` elsewhere.
 #[cfg(not(windows))]
 pub(crate) fn shell(command: &str) -> Command {
     let mut shell = Command::new("sh");

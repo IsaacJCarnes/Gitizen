@@ -9,15 +9,18 @@
 //! what was going on, so it can be finished or undone later, even after a
 //! restart.
 
+use ts_rs::TS;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::commands::diff_options;
-use crate::conflicts::{conflicted_files, operation_in, Operation};
+use crate::working_tree::{diff_options, run_diff};
+use crate::conflicts::{conflicted_files, require_no_operation, Operation};
 use crate::git::parsers::parse_name_status;
 use crate::git::repository::{
-    assert_hash, current_branch, git_path, read_git_file, require_current_branch, Repo, EMPTY_TREE,
+    assert_branch_name, assert_hash, git_path, read_git_file, require_current_branch, Repo, EMPTY_TREE,
 };
 use crate::git::runner::run_git;
 use crate::git::types::CommitFile;
@@ -53,7 +56,8 @@ enum Kind {
 
 /// What stashing or popping did: finished, or stopped on conflicts that
 /// the conflict editor now shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum StashOutcome {
     Done,
@@ -61,12 +65,18 @@ pub enum StashOutcome {
 }
 
 /// A branch's stash, as the sidebar shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct BranchStash {
     pub hash: String,
-    /// The commit the stash was made on (its first parent), where the
-    /// history graph attaches it.
+    /// The branch it was made on.
+    pub branch: String,
+    /// The commit the stash was made on (its first parent).
     pub base: String,
+    /// Where the history graph attaches it: `base` while that commit is
+    /// still on the branch, else the branch's tip (after the commit was
+    /// undone or amended away), so the stash stays with its branch.
+    pub anchor: String,
     /// The stash's message, without git's "On <branch>: " prefix.
     pub message: String,
     /// The files it changes, untracked ones included.
@@ -84,15 +94,18 @@ pub(crate) fn operation(dir: &Path) -> Option<Operation> {
 /// The note's name in the git folder.
 const MARKER: &str = "gitizen-stash.json";
 
+/// The note of a stopped stash operation, if one is stopped.
 fn read_in_progress(dir: &Path) -> Option<InProgress> {
     serde_json::from_str(&read_git_file(dir, MARKER)?).ok()
 }
 
+/// Writes the note that a stash operation stopped, to finish or undo later.
 fn write_in_progress(dir: &Path, state: &InProgress) -> Result<(), String> {
     let text = serde_json::to_string_pretty(state).map_err(|error| error.to_string())?;
     std::fs::write(git_path(dir, MARKER)?, text).map_err(|error| error.to_string())
 }
 
+/// Removes the note, once the stopped operation is finished or undone.
 fn clear_in_progress(dir: &Path) -> Result<(), String> {
     let path = git_path(dir, MARKER)?;
     if path.exists() {
@@ -115,10 +128,17 @@ fn stash_entries(dir: &Path) -> Result<Vec<(String, String)>, String> {
 /// The message of a stash made on `branch`, or None if it was made on
 /// another branch (or is one of Gitizen's own in-progress stashes).
 fn message_on(subject: &str, branch: &str) -> Option<String> {
-    let message = subject
-        .strip_prefix(&format!("On {branch}: "))
-        .or_else(|| subject.strip_prefix(&format!("WIP on {branch}: ")))?;
-    (message != INTERNAL).then(|| message.to_string())
+    parse_subject(subject).filter(|(on, _)| on == branch).map(|(_, message)| message)
+}
+
+/// The branch a stash was made on and its message, from its reflog subject
+/// ("On <branch>: <message>" or "WIP on <branch>: <hash> <subject>"). None
+/// for stashes made on a detached HEAD and Gitizen's in-progress ones.
+fn parse_subject(subject: &str) -> Option<(String, String)> {
+    let rest = subject.strip_prefix("On ").or_else(|| subject.strip_prefix("WIP on "))?;
+    // Branch names can't contain ':', so the first ": " ends the name.
+    let (branch, message) = rest.split_once(": ")?;
+    (branch != "(no branch)" && message != INTERNAL).then(|| (branch.to_string(), message.to_string()))
 }
 
 /// The newest stash made on `branch`: its hash and message.
@@ -140,7 +160,7 @@ fn drop_stash_entry(dir: &Path, hash: &str) -> Result<(), String> {
 
 /// True if git lists any change (untracked files included) to `paths`, or
 /// anywhere when `paths` is empty.
-fn has_changes(dir: &Path, paths: &[String]) -> Result<bool, String> {
+pub(crate) fn has_changes(dir: &Path, paths: &[String]) -> Result<bool, String> {
     let mut args = vec!["status".to_string(), "--porcelain".into(), "--untracked-files=all".into(), "--".into()];
     args.extend(paths.iter().cloned());
     Ok(!run_git(dir, args)?.trim().is_empty())
@@ -170,31 +190,83 @@ fn apply(dir: &Path, hash: &str, index: bool) -> Result<(), String> {
 
 /// The checked-out branch, refusing while another operation is stopped.
 fn branch_for_stash(dir: &Path) -> Result<String, String> {
-    if let Some(operation) = operation_in(dir) {
-        return Err(format!("Finish or abort the {} in progress first.", operation.git_name()));
-    }
+    require_no_operation(dir, "using the stash")?;
     require_current_branch(dir, "using its stash")
 }
 
-/// The current branch's stash, if it has one.
-#[tauri::command]
-pub async fn branch_stash(repo: Repo<'_>) -> Result<Option<BranchStash>, String> {
-    branch_stash_in(&repo.require()?)
+/// Every branch's stash (the newest one made on each branch), so the
+/// history can show them all, not only the checked-out branch's.
+pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
+    // Like `stash_entries`, plus each stash's parents: the first is the
+    // commit it was made on.
+    let output = run_git(dir, ["stash", "list", "--format=%H%x00%P%x00%gs"])?;
+    let mut seen = std::collections::HashSet::new();
+    let mut stashes = Vec::new();
+    for line in output.lines() {
+        let mut fields = line.splitn(3, '\0');
+        let (Some(hash), Some(parents), Some(subject)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        let Some((branch, message)) = parse_subject(subject) else {
+            continue;
+        };
+        // Newest first, so the first one seen is the branch's stash.
+        if seen.insert(branch.clone()) {
+            let base = parents.split_whitespace().next().unwrap_or_default().to_string();
+            stashes.push(describe(dir, hash.to_string(), base, branch, message));
+        }
+    }
+    Ok(stashes)
 }
 
+/// The current branch's stash, if it has one.
+#[cfg(test)]
 fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
+    use crate::git::repository::current_branch;
     // While adding to a stash, it is still the branch's (now being rebuilt).
     let branch = read_in_progress(dir).map(|state| state.branch).or_else(|| current_branch(dir));
     let Some(branch) = branch else {
         return Ok(None);
     };
-    let Some((hash, message)) = find_branch_stash(dir, &branch)? else {
-        return Ok(None);
-    };
-    let output = run_git(dir, ["stash", "show", "--name-status", "-z", "--include-untracked", hash.as_str()])
-        .unwrap_or_default();
-    let base = run_git(dir, ["rev-parse", &format!("{hash}^1")])?.trim().to_string();
-    Ok(Some(BranchStash { hash, base, message, files: parse_name_status(&output) }))
+    Ok(stashes_in(dir)?.into_iter().find(|stash| stash.branch == branch))
+}
+
+/// Stash `hash` of `branch` as the history shows it: where it attaches
+/// and the files it changes.
+fn describe(dir: &Path, hash: String, base: String, branch: String, message: String) -> BranchStash {
+    let anchor = anchor_for(dir, &base, &branch);
+    BranchStash { files: stash_files(dir, &hash), hash, branch, base, anchor, message }
+}
+
+/// The files stash `hash` changes, untracked ones included. A stash commit
+/// never changes, so each one's list is asked of git once and remembered
+/// (every refresh shows every branch's stash).
+fn stash_files(dir: &Path, hash: &str) -> Vec<CommitFile> {
+    static KNOWN: OnceLock<Mutex<HashMap<String, Vec<CommitFile>>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(files) = known.lock().ok().and_then(|known| known.get(hash).cloned()) {
+        return files;
+    }
+    let output = run_git(dir, ["stash", "show", "--name-status", "-z", "--include-untracked", hash]);
+    let files = parse_name_status(output.as_deref().unwrap_or_default());
+    // A failure isn't remembered, so it is asked again next time.
+    if let (Ok(_), Ok(mut known)) = (output, known.lock()) {
+        known.insert(hash.to_string(), files.clone());
+    }
+    files
+}
+
+/// Where the graph attaches a stash made on `base` of `branch`: `base`
+/// while the branch still contains it, else the branch's tip. A branch
+/// that no longer exists leaves it on `base`.
+fn anchor_for(dir: &Path, base: &str, branch: &str) -> String {
+    let tip = format!("refs/heads/{branch}");
+    // The usual case (the branch still has it) takes one git call.
+    if run_git(dir, ["merge-base", "--is-ancestor", base, tip.as_str()]).is_ok() {
+        return base.to_string();
+    }
+    run_git(dir, ["rev-parse", "--verify", "--quiet", &format!("{tip}^{{commit}}")])
+        .map_or_else(|_| base.to_string(), |tip| tip.trim().to_string())
 }
 
 /// The diff of one file in stash `hash`: against the commit it was made on,
@@ -210,6 +282,7 @@ pub async fn stash_diff(
     stash_diff_in(&repo.require()?, &hash, &path, ignore_whitespace)
 }
 
+/// `stash_diff` in the repository at `dir`.
 fn stash_diff_in(dir: &Path, hash: &str, path: &str, ignore_whitespace: Option<bool>) -> Result<String, String> {
     let hash = assert_hash(hash)?;
     let untracked = format!("{hash}^3");
@@ -222,7 +295,7 @@ fn stash_diff_in(dir: &Path, hash: &str, path: &str, ignore_whitespace: Option<b
     };
     let mut args = diff_options(ignore_whitespace);
     args.extend([from.as_str(), to.as_str(), "--", path]);
-    run_git(dir, args)
+    run_diff(dir, args)
 }
 
 /// Stashes `paths` (all changes when empty) on the current branch. If the
@@ -238,7 +311,8 @@ pub async fn stash_changes(
     stash_in(&repo.require()?, message.trim(), &paths.unwrap_or_default())
 }
 
-fn stash_in(dir: &Path, message: &str, paths: &[String]) -> Result<StashOutcome, String> {
+/// `stash_changes` in the repository at `dir`, with `message` already trimmed.
+pub(crate) fn stash_in(dir: &Path, message: &str, paths: &[String]) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
     if !has_changes(dir, paths)? {
         return Err("There are no changes to stash.".into());
@@ -273,6 +347,35 @@ fn stash_in(dir: &Path, message: &str, paths: &[String]) -> Result<StashOutcome,
     }
 }
 
+/// Switches to `target` taking every uncommitted change along, for when git
+/// won't carry them over itself because `target` changes the same files:
+/// they are stashed, the branch is switched, and the stash is applied there
+/// and dropped. If they conflict with `target`, it stops like popping a
+/// stash ("conflicts"): finishing keeps the merged changes on `target`;
+/// aborting leaves them in a stash on the branch they came from.
+pub(crate) fn bring_in(dir: &Path, target: &str) -> Result<StashOutcome, String> {
+    let source = branch_for_stash(dir)?;
+    let stash = push(dir, &format!("Bringing changes to {target}"), &[])?;
+    if let Err(error) = run_git(dir, ["checkout", target]) {
+        // Still on the source branch: put the changes back.
+        apply(dir, &stash, true)?;
+        drop_stash_entry(dir, &stash)?;
+        return Err(error);
+    }
+    match apply(dir, &stash, true) {
+        Ok(()) => drop_stash_entry(dir, &stash).map(|()| StashOutcome::Done),
+        Err(_) if !conflicted_files(dir)?.is_empty() => {
+            let state = InProgress { kind: Kind::Pop, branch: target.into(), existing: stash, added: None, rest: None };
+            write_in_progress(dir, &state)?;
+            Ok(StashOutcome::Conflicts)
+        }
+        Err(error) => Err(format!(
+            "Switched to {target}, but your changes couldn't be applied there, so they are kept as \
+             {source}'s stash: {error}"
+        )),
+    }
+}
+
 /// Applies the current branch's stash and drops it. If its changes conflict
 /// with the branch, stops with them for the conflict editor (the stash is
 /// only dropped once they are resolved). Needs nothing staged, so stopping
@@ -282,6 +385,7 @@ pub async fn pop_stash(repo: Repo<'_>) -> Result<StashOutcome, String> {
     pop_in(&repo.require()?)
 }
 
+/// `pop_stash` in the repository at `dir`.
 fn pop_in(dir: &Path) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
     let (existing, _) = find_branch_stash(dir, &branch)?.ok_or_else(|| format!("{branch} has no stash."))?;
@@ -294,18 +398,59 @@ fn pop_in(dir: &Path) -> Result<StashOutcome, String> {
             write_in_progress(dir, &InProgress { kind: Kind::Pop, branch, existing, added: None, rest: None })?;
             Ok(StashOutcome::Conflicts)
         }
+        // git refuses to apply over uncommitted changes to the same files.
+        Err(_) if has_changes(dir, &[])? => pop_over_changes(dir, branch, existing),
         Err(error) => Err(error),
     }
 }
 
-/// Throws the current branch's stash away for good.
-#[tauri::command]
-pub async fn drop_stash(repo: Repo<'_>) -> Result<(), String> {
-    drop_in(&repo.require()?)
+/// Pops `existing` over uncommitted changes that touch the same files: sets
+/// the changes aside, applies the stash to the clean working tree, then
+/// merges the changes back in, where they may conflict with the stash (for
+/// the conflict editor; `finish_in` or `abort_in` settle it).
+fn pop_over_changes(dir: &Path, branch: String, existing: String) -> Result<StashOutcome, String> {
+    let rest = push(dir, INTERNAL, &[])?;
+    let state = InProgress { kind: Kind::Pop, branch, existing: existing.clone(), added: None, rest: Some(rest.clone()) };
+    write_in_progress(dir, &state)?;
+    // The stash goes in first (it fits HEAD), staged so the changes can
+    // merge into it; then the changes on top.
+    let merged = run_git(dir, ["stash", "apply", existing.as_str()])
+        .and_then(|_| run_git(dir, ["add", "--all"]))
+        .map_err(|error| (error, false))
+        .and_then(|_| run_git(dir, ["stash", "apply", rest.as_str()]).map_err(|error| (error, true)));
+    match merged {
+        Ok(_) => finish_in(dir).map(|()| StashOutcome::Done),
+        Err((_, true)) if !conflicted_files(dir)?.is_empty() => Ok(StashOutcome::Conflicts),
+        Err((error, _)) => {
+            // Put the stash and the changes back as they were.
+            abort_in(dir)?;
+            Err(error)
+        }
+    }
 }
 
-fn drop_in(dir: &Path) -> Result<(), String> {
-    let branch = branch_for_stash(dir)?;
+/// True while a stopped pop is merging uncommitted changes (set aside
+/// first) back into the popped stash, rather than the stash into the branch.
+pub(crate) fn pop_set_aside_changes(dir: &Path) -> bool {
+    read_in_progress(dir).is_some_and(|state| state.kind == Kind::Pop && state.rest.is_some())
+}
+
+/// Throws a branch's stash away for good: `branch`'s, or the current
+/// branch's when it is left out.
+#[tauri::command]
+pub async fn drop_stash(repo: Repo<'_>, branch: Option<String>) -> Result<(), String> {
+    drop_in(&repo.require()?, branch.as_deref())
+}
+
+/// `drop_stash` in the repository at `dir`.
+fn drop_in(dir: &Path, branch: Option<&str>) -> Result<(), String> {
+    let branch = match branch {
+        Some(branch) => {
+            require_no_operation(dir, "discarding a stash")?;
+            assert_branch_name(branch)?.to_string()
+        }
+        None => branch_for_stash(dir)?,
+    };
     let (existing, _) = find_branch_stash(dir, &branch)?.ok_or_else(|| format!("{branch} has no stash."))?;
     drop_stash_entry(dir, &existing)
 }
@@ -322,6 +467,10 @@ pub(crate) fn finish_in(dir: &Path) -> Result<(), String> {
         Kind::Pop => {
             run_git(dir, ["reset", "-q"])?;
             drop_stash_entry(dir, &state.existing)?;
+            // The changes set aside are merged back in already.
+            if let Some(rest) = &state.rest {
+                drop_stash_entry(dir, rest)?;
+            }
         }
         Kind::Add => {
             let message = stash_entries(dir)?
@@ -351,6 +500,16 @@ pub(crate) fn finish_in(dir: &Path) -> Result<(), String> {
 pub(crate) fn abort_in(dir: &Path) -> Result<(), String> {
     let state = read_in_progress(dir).ok_or("No stash is in progress")?;
     match state.kind {
+        Kind::Pop if state.rest.is_some() => {
+            // The changes were set aside before popping, so the working tree
+            // can be emptied and they come back exactly as they were.
+            run_git(dir, ["reset", "--hard", "-q"])?;
+            run_git(dir, ["clean", "-fdq"])?;
+            if let Some(rest) = &state.rest {
+                apply(dir, rest, true)?;
+                drop_stash_entry(dir, rest)?;
+            }
+        }
         Kind::Pop => {
             // Puts back what the stash changed, keeping unstaged local edits.
             run_git(dir, ["reset", "--merge", "-q"])?;
@@ -380,6 +539,7 @@ pub(crate) fn abort_in(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conflicts::operation_in;
 
     use crate::util::test_support::{commit_file, git, new_repo};
 
@@ -443,11 +603,87 @@ mod tests {
         assert!(branch_stash_in(&dir).unwrap().is_none());
         git(&dir, &["checkout", "-q", "main"]);
         assert_eq!(branch_stash_in(&dir).unwrap().unwrap().message, "keep it");
-        drop_in(&dir).unwrap();
+        drop_in(&dir, None).unwrap();
         assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Done);
         assert_eq!(stash_count(&dir), 0);
         assert_eq!((read(&dir, "a.txt"), read(&dir, "b.txt"), read(&dir, "new.txt")), ("1\nA\n3\n".into(), "B\n".into(), "new\n".into()));
         assert!(pop_in(&dir).unwrap_err().contains("no stash"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_every_branch_stash_and_keeps_it_on_its_branch() {
+        let dir = repo();
+        std::fs::write(dir.join("a.txt"), "1\nmain\n3\n").unwrap();
+        stash_in(&dir, "On main", &[]).unwrap();
+        git(&dir, &["checkout", "-q", "-b", "side"]);
+        commit_file(&dir, "c.txt", "c\n");
+        std::fs::write(dir.join("b.txt"), "side\n").unwrap();
+        stash_in(&dir, "On side", &[]).unwrap();
+
+        // Both stashes are listed, each with its own branch.
+        let stashes = stashes_in(&dir).unwrap();
+        let mut found: Vec<_> = stashes.iter().map(|stash| (stash.branch.as_str(), stash.message.as_str())).collect();
+        found.sort();
+        assert_eq!(found, [("main", "On main"), ("side", "On side")]);
+        let side_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
+        let side = stashes.iter().find(|stash| stash.branch == "side").unwrap();
+        assert_eq!((side.base.as_str(), side.anchor.as_str()), (side_tip.as_str(), side_tip.as_str()));
+
+        // Undoing the commit it was made on: it moves to the branch's tip.
+        git(&dir, &["reset", "-q", "--soft", "HEAD~1"]);
+        git(&dir, &["commit", "-q", "-m", "Redone"]);
+        let new_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
+        let side = stashes_in(&dir).unwrap().into_iter().find(|stash| stash.branch == "side").unwrap();
+        assert_eq!(side.base, side_tip);
+        assert_eq!(side.anchor, new_tip);
+
+        // Another branch's stash can be discarded without switching to it.
+        drop_in(&dir, Some("main")).unwrap();
+        assert_eq!(stashes_in(&dir).unwrap().len(), 1);
+        assert!(drop_in(&dir, Some("main")).unwrap_err().contains("no stash"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pops_over_uncommitted_changes_to_the_same_file() {
+        let dir = repo();
+        commit_file(&dir, "long.txt", "1\n2\n3\n4\n5\n6\n7\n");
+        std::fs::write(dir.join("long.txt"), "stashed\n2\n3\n4\n5\n6\n7\n").unwrap();
+        stash_in(&dir, "Mine", &[]).unwrap();
+
+        // Changes elsewhere in the same file merge without conflicts.
+        std::fs::write(dir.join("long.txt"), "1\n2\n3\n4\n5\n6\nlocal\n").unwrap();
+        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Done);
+        assert_eq!(read(&dir, "long.txt"), "stashed\n2\n3\n4\n5\n6\nlocal\n");
+        assert_eq!(stash_count(&dir), 0);
+        assert_eq!(git(&dir, &["status", "--porcelain"]), " M long.txt\n");
+
+        // The same line: stops for the conflict editor, labelled as the
+        // stash and your changes. Abort puts both back.
+        git(&dir, &["checkout", "-q", "--", "long.txt"]);
+        std::fs::write(dir.join("a.txt"), "1\nstashed\n3\n").unwrap();
+        stash_in(&dir, "Mine", &[]).unwrap();
+        std::fs::write(dir.join("a.txt"), "1\nlocal\n3\n").unwrap();
+        std::fs::write(dir.join("loose.txt"), "loose\n").unwrap();
+        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(operation_in(&dir), Some(Operation::StashPop));
+        assert!(pop_set_aside_changes(&dir));
+        abort_in(&dir).unwrap();
+        assert_eq!((read(&dir, "a.txt"), read(&dir, "loose.txt")), ("1\nlocal\n3\n".into(), "loose\n".into()));
+        assert_eq!(stash_count(&dir), 1);
+
+        // Resolving it: the stash is gone and the resolution is unstaged.
+        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        std::fs::write(dir.join("a.txt"), "1\nboth\n3\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        finish_in(&dir).unwrap();
+        assert_eq!(stash_count(&dir), 0);
+        assert_eq!(read(&dir, "a.txt"), "1\nboth\n3\n");
+        assert!(dir.join("loose.txt").exists());
+        assert!(git(&dir, &["diff", "--cached", "--name-only"]).trim().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

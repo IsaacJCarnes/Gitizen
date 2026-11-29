@@ -4,13 +4,14 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
-.repo-sidebar>h2 {
+.repo-sidebar > h2 {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-left: 8px;
   margin: 0;
   padding: 10px 12px 4px;
   color: var(--mute);
@@ -18,11 +19,17 @@
   font-size: 13px;
 }
 
-.repo-sidebar>h2 small {
+.repo-sidebar > h2 small {
   margin-left: auto;
   font-weight: 400;
 }
 
+.file-change {
+  display: grid;
+  gap: 2px;
+  padding: 10px 6px 10px 12px;
+}
+
 .file-change-list {
-  overflow-y: auto;
+  overflow-x: hidden;
 }
