@@ -45,22 +45,22 @@ Download the latest installer for your operating system from the [Releases page]
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **Windows** | `Gitizen_<version>_x64-setup.exe` | Windows 10/11 (64-bit), installs for the current user without admin rights |
-| **macOS** | `Gitizen_<version>_<arch>.dmg` | Apple Silicon (`aarch64`) or Intel (`x64`) |
-| **Linux** | `Gitizen_<version>_amd64.AppImage` / `.deb` | Ubuntu 22.04+ or equivalent |
+| **Windows** | `Gitizen_1.0.0_x64-setup.exe` | Windows 10/11 (64-bit), installs for the current user without admin rights |
+<!-- | **macOS** | `Gitizen_<version>_<arch>.dmg` | Apple Silicon (`aarch64`) or Intel (`x64`) | -->
+<!-- | **Linux** | `Gitizen_<version>_amd64.AppImage` / `.deb` | Ubuntu 22.04+ or equivalent | -->
 
 Gitizen runs your installed Git, so **[Git](https://git-scm.com/downloads) must be installed and on your PATH**. Git 2.41 or newer is recommended.
 
 ### First-Time Setup / Troubleshooting
 - **Windows SmartScreen:** releases aren't code-signed yet, so Windows may say it protected your PC. Click **More info**, then **Run anyway**.
-- **macOS Gatekeeper:** if macOS says the app can't be opened because it's from an unidentified developer, right-click Gitizen in Applications and choose **Open**, or go to **System Settings → Privacy & Security** and click **Open Anyway**.
+<!--- **macOS Gatekeeper:** if macOS says the app can't be opened because it's from an unidentified developer, right-click Gitizen in Applications and choose **Open**, or go to **System Settings → Privacy & Security** and click **Open Anyway**. -->
 - **Signing in to GitHub:** Gitizen uses Git Credential Manager, which comes with Git for Windows. Without it, you can paste a personal access token instead (a classic token needs the `repo` scope).
 
 ## Usage
 
 1. Launch **Gitizen**.
 2. Click **Open repository** to pick a local folder, or **Clone repository** to clone one from GitHub or any URL.
-3. Tick the files (or lines) you want, write a summary, and press `Ctrl + Enter` (`Cmd + Enter` on macOS) to commit. Use **Push ↑** in the header to send it.
+3. Tick the files (or lines) you want, write a summary, and press `Ctrl + Enter` to commit. Use **Push ↑** in the header to send it.
 
 Handy shortcuts and tricks:
 - Right-click a commit, branch, file or diff line for everything you can do with it.
