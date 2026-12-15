@@ -170,9 +170,8 @@ fn delete_in(dir: &Path, name: &str, force: bool) -> Result<(), String> {
     run_git(dir, ["branch", if force { "-D" } else { "-d" }, name]).map(drop)
 }
 
-/// Merges `name` into the current branch (a merge commit unless it can
-/// fast-forward). Stopping on conflicts succeeds, leaving them to the
-/// conflict editor.
+/// Merges `name` into the current branch (no fast-forward enabled currently)
+/// Stopping on conflicts succeeds, leaving them to the conflict editor.
 #[tauri::command]
 pub async fn merge_branch(repo: Repo<'_>, name: String) -> Result<(), String> {
     merge_in(&repo.require()?, &name)
@@ -182,7 +181,7 @@ pub async fn merge_branch(repo: Repo<'_>, name: String) -> Result<(), String> {
 fn merge_in(dir: &Path, name: &str) -> Result<(), String> {
     let name = require_branch(dir, name)?;
     require_current_branch(dir, "merging")?;
-    unless_conflicted(dir, run_git(dir, ["merge", "--no-edit", name]).map(drop))
+    unless_conflicted(dir, run_git(dir, ["merge", "--no-ff", "--no-edit", name]).map(drop))
 }
 
 /// Replays the current branch's own commits on top of `name`. Needs a
