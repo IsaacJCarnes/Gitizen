@@ -206,19 +206,23 @@ export interface GitizenApi {
   undoLastCommit(): Promise<void>;
   /**
    * Stashes `paths` (every change when left out), untracked files too, on
-   * the current branch. A branch keeps one stash: when it has one already,
-   * the changes are added to it, which may stop on conflicts between the two
+   * the current branch. When the branch has a stash already, the changes
+   * are added to its newest, which may stop on conflicts between the two
    * ("conflicts") for the conflict editor, to finish with
    * `continueOperation` or undo with `abortOperation`.
    */
   stashChanges(message: string, paths?: string[]): Promise<StashOutcome>;
   /**
-   * Applies the current branch's stash and drops it (needs nothing staged).
-   * Stops on conflicts with the branch like `stashChanges`.
+   * Applies one of the current branch's stashes (`hash`, or its newest when
+   * left out) and drops it (needs nothing staged). Stops on conflicts with
+   * the branch like `stashChanges`.
    */
-  popStash(): Promise<StashOutcome>;
-  /** Deletes `branch`'s stash (the current branch's when left out) for good. */
-  dropStash(branch?: string): Promise<void>;
+  popStash(hash?: string): Promise<StashOutcome>;
+  /**
+   * Deletes `branch`'s (the current branch's when left out) stash `hash`
+   * (its newest when left out) for good.
+   */
+  dropStash(branch?: string, hash?: string): Promise<void>;
   /**
    * Both versions of image `path`: the working tree's against HEAD without
    * `hash`, commit `hash`'s against its first parent, or with `stash`, stash

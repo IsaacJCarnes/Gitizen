@@ -1,7 +1,8 @@
-//! One stash per branch: stashing all changes or single files into it,
-//! popping it back, or discarding it.
+//! A branch's stashes: stashing all changes or single files, popping one
+//! back, or discarding one. Every stash made on a branch is listed (other
+//! tools may have made several); Gitizen itself keeps adding to the newest.
 //!
-//! Stashing while the branch already has a stash adds to that stash: both
+//! Stashing while the branch already has a stash adds to its newest: both
 //! sets of changes are merged in the working tree (where they may conflict,
 //! to be resolved in the conflict editor) and saved again as one stash.
 //! Popping a stash whose changes conflict with the branch stops the same
@@ -64,11 +65,13 @@ pub enum StashOutcome {
     Conflicts,
 }
 
-/// A branch's stash, as the sidebar shows it.
+/// One of a branch's stashes, as the history and sidebar show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct BranchStash {
     pub hash: String,
+    /// Its place in git's stash list, `stash@{index}`: 0 is the newest.
+    pub index: u32,
     /// The branch it was made on.
     pub branch: String,
     /// The commit the stash was made on (its first parent).
@@ -148,6 +151,21 @@ fn find_branch_stash(dir: &Path, branch: &str) -> Result<Option<(String, String)
         .find_map(|(hash, subject)| message_on(&subject, branch).map(|message| (hash, message))))
 }
 
+/// The hash of `branch`'s stash `hash`, or of its newest stash when `hash`
+/// is None. Refuses a stash that isn't one of `branch`'s.
+fn pick_branch_stash(dir: &Path, branch: &str, hash: Option<&str>) -> Result<String, String> {
+    let Some(hash) = hash else {
+        return find_branch_stash(dir, branch)?
+            .map(|(hash, _)| hash)
+            .ok_or_else(|| format!("{branch} has no stash."));
+    };
+    stash_entries(dir)?
+        .into_iter()
+        .find(|(entry, subject)| entry == hash && message_on(subject, branch).is_some())
+        .map(|(entry, _)| entry)
+        .ok_or_else(|| format!("That stash is no longer one of {branch}'s stashes."))
+}
+
 /// Removes the stash entry whose commit is `hash` (by its current position,
 /// which moves as other entries come and go).
 fn drop_stash_entry(dir: &Path, hash: &str) -> Result<(), String> {
@@ -194,15 +212,15 @@ fn branch_for_stash(dir: &Path) -> Result<String, String> {
     require_current_branch(dir, "using its stash")
 }
 
-/// Every branch's stash (the newest one made on each branch), so the
-/// history can show them all, not only the checked-out branch's.
+/// Every stash made on a branch, newest (stash@{0}) first, so the history
+/// can show them all, not only the checked-out branch's.
 pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
     // Like `stash_entries`, plus each stash's parents: the first is the
     // commit it was made on.
     let output = run_git(dir, ["stash", "list", "--format=%H%x00%P%x00%gs"])?;
-    let mut seen = std::collections::HashSet::new();
     let mut stashes = Vec::new();
-    for line in output.lines() {
+    // Every line counts towards the index, even the ones left out here.
+    for (index, line) in (0u32..).zip(output.lines()) {
         let mut fields = line.splitn(3, '\0');
         let (Some(hash), Some(parents), Some(subject)) = (fields.next(), fields.next(), fields.next()) else {
             continue;
@@ -210,11 +228,8 @@ pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
         let Some((branch, message)) = parse_subject(subject) else {
             continue;
         };
-        // Newest first, so the first one seen is the branch's stash.
-        if seen.insert(branch.clone()) {
-            let base = parents.split_whitespace().next().unwrap_or_default().to_string();
-            stashes.push(describe(dir, hash.to_string(), base, branch, message));
-        }
+        let base = parents.split_whitespace().next().unwrap_or_default().to_string();
+        stashes.push(describe(dir, hash.to_string(), index, base, branch, message));
     }
     Ok(stashes)
 }
@@ -233,9 +248,9 @@ fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
 
 /// Stash `hash` of `branch` as the history shows it: where it attaches
 /// and the files it changes.
-fn describe(dir: &Path, hash: String, base: String, branch: String, message: String) -> BranchStash {
+fn describe(dir: &Path, hash: String, index: u32, base: String, branch: String, message: String) -> BranchStash {
     let anchor = anchor_for(dir, &base, &branch);
-    BranchStash { files: stash_files(dir, &hash), hash, branch, base, anchor, message }
+    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, anchor, message }
 }
 
 /// The files stash `hash` changes, untracked ones included. A stash commit
@@ -376,19 +391,20 @@ pub(crate) fn bring_in(dir: &Path, target: &str) -> Result<StashOutcome, String>
     }
 }
 
-/// Applies the current branch's stash and drops it. If its changes conflict
+/// Applies one of the current branch's stashes (`hash`, or its newest when
+/// left out) and drops it. If its changes conflict
 /// with the branch, stops with them for the conflict editor (the stash is
 /// only dropped once they are resolved). Needs nothing staged, so stopping
 /// can be undone without losing anything.
 #[tauri::command]
-pub async fn pop_stash(repo: Repo<'_>) -> Result<StashOutcome, String> {
-    pop_in(&repo.require()?)
+pub async fn pop_stash(repo: Repo<'_>, hash: Option<String>) -> Result<StashOutcome, String> {
+    pop_in(&repo.require()?, hash.as_deref())
 }
 
 /// `pop_stash` in the repository at `dir`.
-fn pop_in(dir: &Path) -> Result<StashOutcome, String> {
+fn pop_in(dir: &Path, hash: Option<&str>) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
-    let (existing, _) = find_branch_stash(dir, &branch)?.ok_or_else(|| format!("{branch} has no stash."))?;
+    let existing = pick_branch_stash(dir, &branch, hash)?;
     if run_git(dir, ["diff", "--cached", "--quiet"]).is_err() {
         return Err("Commit or unstage your staged changes before popping the stash.".into());
     }
@@ -435,15 +451,15 @@ pub(crate) fn pop_set_aside_changes(dir: &Path) -> bool {
     read_in_progress(dir).is_some_and(|state| state.kind == Kind::Pop && state.rest.is_some())
 }
 
-/// Throws a branch's stash away for good: `branch`'s, or the current
-/// branch's when it is left out.
+/// Throws one of a branch's stashes away for good: `branch`'s (the current
+/// branch's when it is left out) stash `hash`, or its newest when left out.
 #[tauri::command]
-pub async fn drop_stash(repo: Repo<'_>, branch: Option<String>) -> Result<(), String> {
-    drop_in(&repo.require()?, branch.as_deref())
+pub async fn drop_stash(repo: Repo<'_>, branch: Option<String>, hash: Option<String>) -> Result<(), String> {
+    drop_in(&repo.require()?, branch.as_deref(), hash.as_deref())
 }
 
 /// `drop_stash` in the repository at `dir`.
-fn drop_in(dir: &Path, branch: Option<&str>) -> Result<(), String> {
+fn drop_in(dir: &Path, branch: Option<&str>, hash: Option<&str>) -> Result<(), String> {
     let branch = match branch {
         Some(branch) => {
             require_no_operation(dir, "discarding a stash")?;
@@ -451,7 +467,7 @@ fn drop_in(dir: &Path, branch: Option<&str>) -> Result<(), String> {
         }
         None => branch_for_stash(dir)?,
     };
-    let (existing, _) = find_branch_stash(dir, &branch)?.ok_or_else(|| format!("{branch} has no stash."))?;
+    let existing = pick_branch_stash(dir, &branch, hash)?;
     drop_stash_entry(dir, &existing)
 }
 
@@ -603,11 +619,39 @@ mod tests {
         assert!(branch_stash_in(&dir).unwrap().is_none());
         git(&dir, &["checkout", "-q", "main"]);
         assert_eq!(branch_stash_in(&dir).unwrap().unwrap().message, "keep it");
-        drop_in(&dir, None).unwrap();
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Done);
+        drop_in(&dir, None, None).unwrap();
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Done);
         assert_eq!(stash_count(&dir), 0);
         assert_eq!((read(&dir, "a.txt"), read(&dir, "b.txt"), read(&dir, "new.txt")), ("1\nA\n3\n".into(), "B\n".into(), "new\n".into()));
-        assert!(pop_in(&dir).unwrap_err().contains("no stash"));
+        assert!(pop_in(&dir, None).unwrap_err().contains("no stash"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_every_stash_of_a_branch_and_pops_or_drops_any_of_them() {
+        let dir = repo();
+        // Stashes made outside Gitizen, which would add to the newest instead.
+        for (text, message) in [("one", "first"), ("two", "second"), ("three", "third")] {
+            std::fs::write(dir.join("a.txt"), format!("1\n{text}\n3\n")).unwrap();
+            git(&dir, &["stash", "push", "-q", "-m", message]);
+        }
+        let stashes = stashes_in(&dir).unwrap();
+        let listed: Vec<_> = stashes.iter().map(|stash| (stash.index, stash.message.as_str())).collect();
+        assert_eq!(listed, [(0, "third"), (1, "second"), (2, "first")]);
+        assert!(stashes.iter().all(|stash| stash.branch == "main"));
+
+        // Pops the oldest, leaving the others.
+        assert_eq!(pop_in(&dir, Some(&stashes[2].hash)).unwrap(), StashOutcome::Done);
+        assert_eq!(read(&dir, "a.txt"), "1\none\n3\n");
+        git(&dir, &["checkout", "-q", "--", "a.txt"]);
+        // Drops the middle one, by hash even though its index moved.
+        drop_in(&dir, Some("main"), Some(&stashes[1].hash)).unwrap();
+        let left: Vec<_> = stashes_in(&dir).unwrap().into_iter().map(|stash| stash.message).collect();
+        assert_eq!(left, ["third"]);
+        assert!(pop_in(&dir, Some(&stashes[1].hash)).unwrap_err().contains("no longer"));
+        git(&dir, &["checkout", "-q", "-b", "other"]);
+        assert!(drop_in(&dir, None, Some(&stashes[0].hash)).unwrap_err().contains("no longer"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -640,9 +684,9 @@ mod tests {
         assert_eq!(side.anchor, new_tip);
 
         // Another branch's stash can be discarded without switching to it.
-        drop_in(&dir, Some("main")).unwrap();
+        drop_in(&dir, Some("main"), None).unwrap();
         assert_eq!(stashes_in(&dir).unwrap().len(), 1);
-        assert!(drop_in(&dir, Some("main")).unwrap_err().contains("no stash"));
+        assert!(drop_in(&dir, Some("main"), None).unwrap_err().contains("no stash"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -656,7 +700,7 @@ mod tests {
 
         // Changes elsewhere in the same file merge without conflicts.
         std::fs::write(dir.join("long.txt"), "1\n2\n3\n4\n5\n6\nlocal\n").unwrap();
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Done);
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Done);
         assert_eq!(read(&dir, "long.txt"), "stashed\n2\n3\n4\n5\n6\nlocal\n");
         assert_eq!(stash_count(&dir), 0);
         assert_eq!(git(&dir, &["status", "--porcelain"]), " M long.txt\n");
@@ -668,7 +712,7 @@ mod tests {
         stash_in(&dir, "Mine", &[]).unwrap();
         std::fs::write(dir.join("a.txt"), "1\nlocal\n3\n").unwrap();
         std::fs::write(dir.join("loose.txt"), "loose\n").unwrap();
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Conflicts);
         assert_eq!(operation_in(&dir), Some(Operation::StashPop));
         assert!(pop_set_aside_changes(&dir));
         abort_in(&dir).unwrap();
@@ -676,7 +720,7 @@ mod tests {
         assert_eq!(stash_count(&dir), 1);
 
         // Resolving it: the stash is gone and the resolution is unstaged.
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Conflicts);
         std::fs::write(dir.join("a.txt"), "1\nboth\n3\n").unwrap();
         git(&dir, &["add", "a.txt"]);
         finish_in(&dir).unwrap();
@@ -735,14 +779,14 @@ mod tests {
         commit_file(&dir, "a.txt", "1\ncommitted\n3\n");
         std::fs::write(dir.join("b.txt"), "local\n").unwrap();
 
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Conflicts);
         assert_eq!(operation_in(&dir), Some(Operation::StashPop));
         assert!(dir.join("untracked.txt").exists());
         abort_in(&dir).unwrap();
         assert_eq!(git(&dir, &["status", "--porcelain"]), " M b.txt\n");
         assert_eq!(stash_count(&dir), 1);
 
-        assert_eq!(pop_in(&dir).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Conflicts);
         std::fs::write(dir.join("a.txt"), "1\nresolved\n3\n").unwrap();
         git(&dir, &["add", "a.txt"]);
         finish_in(&dir).unwrap();
@@ -755,7 +799,7 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "x\n").unwrap();
         stash_in(&dir, "", &["a.txt".into()]).unwrap();
         git(&dir, &["add", "b.txt"]);
-        assert!(pop_in(&dir).unwrap_err().contains("staged"));
+        assert!(pop_in(&dir, None).unwrap_err().contains("staged"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

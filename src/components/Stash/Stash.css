@@ -8,3 +8,22 @@
   color: var(--mute);
   font-size: 13px;
 }
+
+/* Several stashes on the branch: arrows either side of the heading. */
+.stash-heading {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.stash-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stash-step {
+  padding: 0 8px;
+  font-size: 18px;
+  line-height: 24px;
+}

@@ -11,7 +11,7 @@ export const OPERATION_IN_PROGRESS = "Finish or abort the operation in progress 
 export const POP_TITLE =
   "Bring the stashed changes back to the working directory and remove the stash";
 
-/** What `confirmDiscard` needs to drop a branch's stash. */
+/** What `confirmDiscard` needs to drop one of a branch's stashes. */
 export function discardStashRequest(
   { dropStash }: Pick<GitOperations, "dropStash">,
   stash: BranchStash,
@@ -20,11 +20,12 @@ export function discardStashRequest(
     title: "Discard the stash?",
     what: (
       <>
-        The stash on <code>{stash.branch}</code> ({pluralize(stash.files.length, "file")})
+        The stash <q>{stash.message}</q> on <code>{stash.branch}</code> (
+        {pluralize(stash.files.length, "file")})
       </>
     ),
     confirmLabel: "Discard stash",
-    run: () => void dropStash(stash.branch),
+    run: () => void dropStash(stash.branch, stash.hash),
   };
 }
 
@@ -43,8 +44,8 @@ export function popLabel(stash: BranchStash, currentBranch: string | null | unde
 
 /**
  * A menu item that stashes `paths` (every change when empty) on the
- * current branch, e.g. "Stash file". A branch keeps one stash, so when it
- * has one already the item adds to it instead ("Add file to stash").
+ * current branch, e.g. "Stash file". When the branch has a stash already,
+ * the item adds to its newest instead ("Add file to stash").
  */
 export function stashItem(
   {

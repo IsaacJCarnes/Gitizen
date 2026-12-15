@@ -39,8 +39,8 @@ export const gitizen: GitizenApi = {
   commit: (message, amend) => invoke(Command.Commit, { message, amend }),
   undoLastCommit: () => invoke(Command.UndoLastCommit),
   stashChanges: (message, paths) => invoke(Command.StashChanges, { message, paths }),
-  popStash: () => invoke(Command.PopStash),
-  dropStash: (branch) => invoke(Command.DropStash, { branch }),
+  popStash: (hash) => invoke(Command.PopStash, { hash }),
+  dropStash: (branch, hash) => invoke(Command.DropStash, { branch, hash }),
   imageVersions: (path, oldPath, hash, stash) =>
     invoke(Command.ImageVersions, { path, oldPath, hash, stash }),
   closeRepo: () => invoke(Command.CloseRepository),

@@ -156,26 +156,38 @@ export interface GitOperations {
   undoLastCommit: (commit: GitCommit, branch?: string) => Promise<void>;
   /**
    * Stashes `paths` (all changes when left out) into the current branch's
-   * stash. Resolves to true once stashed; false on failure, or when adding
+   * newest stash (a new one when it has none). Resolves to true once stashed; false on failure, or when adding
    * to the stash stopped on conflicts (see `stashConflict`).
    */
   stashChanges: (message: string, paths?: string[]) => Promise<boolean>;
-  /** Every branch's stash (one per branch), the current branch's first. */
+  /**
+   * Every stash made on a branch (a branch may have several), newest first
+   * within each branch, the current branch's first.
+   */
   stashes: BranchStash[];
-  /** The current branch's stash, or null. */
+  /** The current branch's newest stash (the one stashing adds to), or null. */
   branchStash: BranchStash | null;
   /**
-   * Applies and drops `branch`'s stash (the current branch's when left
-   * out), switching to that branch first; false on failure or conflicts.
+   * Applies and drops `branch`'s stash `hash` (the current branch's newest
+   * when left out), switching to that branch first; false on failure or
+   * conflicts.
    */
-  popStash: (branch?: string) => Promise<boolean>;
-  /** Deletes `branch`'s stash (the current branch's when left out) for good. */
-  dropStash: (branch?: string) => Promise<boolean>;
+  popStash: (branch?: string, hash?: string) => Promise<boolean>;
+  /**
+   * Deletes `branch`'s stash `hash` (the current branch's newest when left
+   * out) for good.
+   */
+  dropStash: (branch?: string, hash?: string) => Promise<boolean>;
   /**
    * The stash selected in the history (like a commit), or null: the
    * sidebar then lists its files with Pop and Discard.
    */
   selectedStash: BranchStash | null;
+  /**
+   * Every stash of the selected stash's branch, oldest (first made) first,
+   * for stepping through them with `selectStash`.
+   */
+  selectedBranchStashes: BranchStash[];
   /** Selects a stash, leaving any selected commit. `selectCommit` leaves it. */
   selectStash: (stash: BranchStash) => void;
   /** Closes the repository and goes back to the start screen. */
@@ -413,7 +425,8 @@ export function useGitOperations({
       if (number < shownFull.current) return;
       shownFull.current = number;
       setRewritable(next.rewritable);
-      // The current branch's stash first, so it sits next to the commits.
+      // The current branch's stashes first, so they sit next to the commits
+      // (the sort keeps each branch's newest first).
       setStashes(
         [...next.stashes].sort(
           (a, b) => Number(b.branch === next.status.branch) - Number(a.branch === next.status.branch),
@@ -729,12 +742,12 @@ export function useGitOperations({
   }, [selectedFile, setSelectedStashFile]);
 
   const popStash = useCallback(
-    async (branch?: string): Promise<boolean> => {
+    async (branch?: string, hash?: string): Promise<boolean> => {
       // Another branch's stash pops onto that branch, so switch to it first.
       if (branch && branch !== statusRef.current?.branch) {
         if (!(await checkoutBranch(branch))) return false;
       }
-      return runStash("pop", gitizen.popStash);
+      return runStash("pop", () => gitizen.popStash(hash));
     },
     [checkoutBranch, runStash],
   );
@@ -747,7 +760,7 @@ export function useGitOperations({
     (stash: BranchStash): void => {
       // Selecting "Uncommitted changes" leaves any stash first.
       selectCommit(null);
-      selectStashOf(stash.branch);
+      selectStashOf(stash.branch, stash.hash);
     },
     [selectCommit, selectStashOf],
   );
