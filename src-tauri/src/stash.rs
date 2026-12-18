@@ -74,12 +74,11 @@ pub struct BranchStash {
     pub index: u32,
     /// The branch it was made on.
     pub branch: String,
-    /// The commit the stash was made on (its first parent).
+    /// The commit the stash was made on (its first parent), where the
+    /// history graph attaches it. The history always loads it, even when
+    /// no branch has it (it was undone or amended away, or a tool made it
+    /// as a snapshot for the stash).
     pub base: String,
-    /// Where the history graph attaches it: `base` while that commit is
-    /// still on the branch, else the branch's tip (after the commit was
-    /// undone or amended away), so the stash stays with its branch.
-    pub anchor: String,
     /// The stash's message, without git's "On <branch>: " prefix.
     pub message: String,
     /// The files it changes, untracked ones included.
@@ -131,16 +130,28 @@ fn stash_entries(dir: &Path) -> Result<Vec<(String, String)>, String> {
 /// The message of a stash made on `branch`, or None if it was made on
 /// another branch (or is one of Gitizen's own in-progress stashes).
 fn message_on(subject: &str, branch: &str) -> Option<String> {
-    parse_subject(subject).filter(|(on, _)| on == branch).map(|(_, message)| message)
+    parse_subject(subject, Some(branch)).filter(|(on, _)| on == branch).map(|(_, message)| message)
 }
 
 /// The branch a stash was made on and its message, from its reflog subject
 /// ("On <branch>: <message>" or "WIP on <branch>: <hash> <subject>"). None
 /// for stashes made on a detached HEAD and Gitizen's in-progress ones.
-fn parse_subject(subject: &str) -> Option<(String, String)> {
-    let rest = subject.strip_prefix("On ").or_else(|| subject.strip_prefix("WIP on "))?;
+///
+/// A stash saved with `git stash store -m <message>` (as scripts and other
+/// tools do) has no "On <branch>: " prefix, so its branch isn't recorded:
+/// it counts as `unprefixed_branch`'s (the checked-out branch), with the
+/// whole subject as its message, or is left out when that is None.
+fn parse_subject(subject: &str, unprefixed_branch: Option<&str>) -> Option<(String, String)> {
+    // A message written by a tool that adds a UTF-8 byte order mark.
+    let subject = subject.trim_start_matches('\u{feff}');
+    let Some(rest) = subject.strip_prefix("On ").or_else(|| subject.strip_prefix("WIP on ")) else {
+        return unprefixed_branch.map(|branch| (branch.to_string(), subject.to_string()));
+    };
     // Branch names can't contain ':', so the first ": " ends the name.
-    let (branch, message) = rest.split_once(": ")?;
+    let Some((branch, message)) = rest.split_once(": ") else {
+        // e.g. "On second thought" from `git stash store`.
+        return unprefixed_branch.map(|branch| (branch.to_string(), subject.to_string()));
+    };
     (branch != "(no branch)" && message != INTERNAL).then(|| (branch.to_string(), message.to_string()))
 }
 
@@ -218,6 +229,9 @@ pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
     // Like `stash_entries`, plus each stash's parents: the first is the
     // commit it was made on.
     let output = run_git(dir, ["stash", "list", "--format=%H%x00%P%x00%gs"])?;
+    // Stashes that don't say which branch they were made on go with the
+    // checked-out one (see `parse_subject`).
+    let checked_out = crate::git::repository::current_branch(dir);
     let mut stashes = Vec::new();
     // Every line counts towards the index, even the ones left out here.
     for (index, line) in (0u32..).zip(output.lines()) {
@@ -225,7 +239,7 @@ pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
         let (Some(hash), Some(parents), Some(subject)) = (fields.next(), fields.next(), fields.next()) else {
             continue;
         };
-        let Some((branch, message)) = parse_subject(subject) else {
+        let Some((branch, message)) = parse_subject(subject, checked_out.as_deref()) else {
             continue;
         };
         let base = parents.split_whitespace().next().unwrap_or_default().to_string();
@@ -246,11 +260,10 @@ fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
     Ok(stashes_in(dir)?.into_iter().find(|stash| stash.branch == branch))
 }
 
-/// Stash `hash` of `branch` as the history shows it: where it attaches
-/// and the files it changes.
+/// Stash `hash` of `branch` as the history shows it, with the files it
+/// changes.
 fn describe(dir: &Path, hash: String, index: u32, base: String, branch: String, message: String) -> BranchStash {
-    let anchor = anchor_for(dir, &base, &branch);
-    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, anchor, message }
+    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, message }
 }
 
 /// The files stash `hash` changes, untracked ones included. A stash commit
@@ -269,19 +282,6 @@ fn stash_files(dir: &Path, hash: &str) -> Vec<CommitFile> {
         known.insert(hash.to_string(), files.clone());
     }
     files
-}
-
-/// Where the graph attaches a stash made on `base` of `branch`: `base`
-/// while the branch still contains it, else the branch's tip. A branch
-/// that no longer exists leaves it on `base`.
-fn anchor_for(dir: &Path, base: &str, branch: &str) -> String {
-    let tip = format!("refs/heads/{branch}");
-    // The usual case (the branch still has it) takes one git call.
-    if run_git(dir, ["merge-base", "--is-ancestor", base, tip.as_str()]).is_ok() {
-        return base.to_string();
-    }
-    run_git(dir, ["rev-parse", "--verify", "--quiet", &format!("{tip}^{{commit}}")])
-        .map_or_else(|_| base.to_string(), |tip| tip.trim().to_string())
 }
 
 /// The diff of one file in stash `hash`: against the commit it was made on,
@@ -657,6 +657,38 @@ mod tests {
     }
 
     #[test]
+    fn lists_stashes_stored_without_a_branch_as_the_checked_out_branchs() {
+        let dir = repo();
+        // As scripts do: `git stash create` + `git stash store -m`, which
+        // records the message without "On <branch>: " (here with a BOM).
+        std::fs::write(dir.join("a.txt"), "1\nfix\n3\n").unwrap();
+        let hash = git(&dir, &["stash", "create"]).trim().to_string();
+        git(&dir, &["checkout", "-q", "--", "a.txt"]);
+        git(&dir, &["stash", "store", "-m", "\u{feff}1 of 2: Fix the warnings", &hash]);
+
+        let stashes = stashes_in(&dir).unwrap();
+        let found: Vec<_> = stashes.iter().map(|stash| (stash.branch.as_str(), stash.message.as_str())).collect();
+        assert_eq!(found, [("main", "1 of 2: Fix the warnings")]);
+        assert_eq!(stashes[0].hash, hash);
+
+        // It can be popped like any of the branch's stashes.
+        assert_eq!(pop_in(&dir, Some(&hash)).unwrap(), StashOutcome::Done);
+        assert_eq!(read(&dir, "a.txt"), "1\nfix\n3\n");
+        assert_eq!(stash_count(&dir), 0);
+
+        // On a detached HEAD there's no branch to put it on.
+        git(&dir, &["checkout", "-q", "--", "a.txt"]);
+        std::fs::write(dir.join("a.txt"), "1\nfix\n3\n").unwrap();
+        let hash = git(&dir, &["stash", "create"]).trim().to_string();
+        git(&dir, &["checkout", "-q", "--", "a.txt"]);
+        git(&dir, &["stash", "store", "-m", "Detached fix", &hash]);
+        git(&dir, &["checkout", "-q", "--detach"]);
+        assert!(stashes_in(&dir).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn lists_every_branch_stash_and_keeps_it_on_its_branch() {
         let dir = repo();
         std::fs::write(dir.join("a.txt"), "1\nmain\n3\n").unwrap();
@@ -673,15 +705,16 @@ mod tests {
         assert_eq!(found, [("main", "On main"), ("side", "On side")]);
         let side_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
         let side = stashes.iter().find(|stash| stash.branch == "side").unwrap();
-        assert_eq!((side.base.as_str(), side.anchor.as_str()), (side_tip.as_str(), side_tip.as_str()));
+        assert_eq!(side.base, side_tip);
 
-        // Undoing the commit it was made on: it moves to the branch's tip.
+        // Undoing the commit it was made on: it stays on that commit, which
+        // the history still loads though no branch has it.
         git(&dir, &["reset", "-q", "--soft", "HEAD~1"]);
         git(&dir, &["commit", "-q", "-m", "Redone"]);
-        let new_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
         let side = stashes_in(&dir).unwrap().into_iter().find(|stash| stash.branch == "side").unwrap();
         assert_eq!(side.base, side_tip);
-        assert_eq!(side.anchor, new_tip);
+        let history = crate::state::log_in(&dir).unwrap();
+        assert!(history.iter().any(|commit| commit.hash == side_tip));
 
         // Another branch's stash can be discarded without switching to it.
         drop_in(&dir, Some("main"), None).unwrap();
