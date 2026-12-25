@@ -93,11 +93,13 @@ pub struct BranchStash {
     pub index: u32,
     /// The branch it was made on.
     pub branch: String,
-    /// The commit the stash was made on (its first parent), where the
-    /// history graph attaches it. The history always loads it, even when
-    /// no branch has it (it was undone or amended away, or a tool made it
-    /// as a snapshot for the stash).
+    /// The commit the stash was made on (its first parent).
     pub base: String,
+    /// Where the history graph attaches it: `base` while that commit is
+    /// still on the branch, else the branch's tip (after the commit was
+    /// undone or amended away, or when a tool made it as a snapshot for the
+    /// stash), so the stash stays with its branch.
+    pub anchor: String,
     /// The stash's message, without git's "On <branch>: " prefix.
     pub message: String,
     /// The files it changes, untracked ones included.
@@ -280,10 +282,11 @@ fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
     Ok(stashes_in(dir)?.into_iter().find(|stash| stash.branch == branch))
 }
 
-/// Stash `hash` of `branch` as the history shows it, with the files it
-/// changes.
+/// Stash `hash` of `branch` as the history shows it: where it attaches
+/// and the files it changes.
 fn describe(dir: &Path, hash: String, index: u32, base: String, branch: String, message: String) -> BranchStash {
-    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, message }
+    let anchor = anchor_for(dir, &base, &branch);
+    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, anchor, message }
 }
 
 /// The files stash `hash` changes, untracked ones included. A stash commit
@@ -302,6 +305,19 @@ fn stash_files(dir: &Path, hash: &str) -> Vec<CommitFile> {
         known.insert(hash.to_string(), files.clone());
     }
     files
+}
+
+/// Where the graph attaches a stash made on `base` of `branch`: `base`
+/// while the branch still contains it, else the branch's tip. A branch
+/// that no longer exists leaves it on `base`.
+fn anchor_for(dir: &Path, base: &str, branch: &str) -> String {
+    let tip = format!("refs/heads/{branch}");
+    // The usual case (the branch still has it) takes one git call.
+    if run_git(dir, ["merge-base", "--is-ancestor", base, tip.as_str()]).is_ok() {
+        return base.to_string();
+    }
+    run_git(dir, ["rev-parse", "--verify", "--quiet", &format!("{tip}^{{commit}}")])
+        .map_or_else(|_| base.to_string(), |tip| tip.trim().to_string())
 }
 
 /// The diff of one file in stash `hash`: against the commit it was made on,
@@ -950,16 +966,18 @@ mod tests {
         assert_eq!(found, [("main", "On main"), ("side", "On side")]);
         let side_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
         let side = stashes.iter().find(|stash| stash.branch == "side").unwrap();
-        assert_eq!(side.base, side_tip);
+        assert_eq!((side.base.as_str(), side.anchor.as_str()), (side_tip.as_str(), side_tip.as_str()));
 
-        // Undoing the commit it was made on: it stays on that commit, which
-        // the history still loads though no branch has it.
+        // Undoing the commit it was made on: it moves to the branch's tip,
+        // and the history leaves the undone commit out.
         git(&dir, &["reset", "-q", "--soft", "HEAD~1"]);
         git(&dir, &["commit", "-q", "-m", "Redone"]);
+        let new_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
         let side = stashes_in(&dir).unwrap().into_iter().find(|stash| stash.branch == "side").unwrap();
         assert_eq!(side.base, side_tip);
+        assert_eq!(side.anchor, new_tip);
         let history = crate::state::log_in(&dir).unwrap();
-        assert!(history.iter().any(|commit| commit.hash == side_tip));
+        assert!(!history.iter().any(|commit| commit.hash == side_tip));
 
         // Another branch's stash can be discarded without switching to it.
         drop_in(&dir, Some("main"), None).unwrap();

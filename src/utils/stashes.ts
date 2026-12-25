@@ -14,3 +14,8 @@ export function stashesByBranch(stashes: BranchStash[]): Map<string, BranchStash
   }
   return byBranch;
 }
+
+/** "Stash" for a branch's only stash, "4 Stashes" for several. */
+export function stashCountLabel(count: number): string {
+  return count > 1 ? `${count} Stashes` : "Stash";
+}

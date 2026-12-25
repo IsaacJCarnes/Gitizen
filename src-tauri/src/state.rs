@@ -138,31 +138,13 @@ pub(crate) fn state_in(dir: &Path) -> Result<RepositoryState, String> {
 
 /// Every branch, remote and tag (stashes excluded), newest first with
 /// children always before parents, which is what the commit graph needs.
-/// The commits stashes were made on are loaded too, so each stash can sit
-/// on its own commit even when no branch has that commit (it was undone or
-/// amended away, or a tool made it as a snapshot for the stash), as an
-/// extra node in the graph.
 pub(crate) fn log_in(dir: &Path) -> Result<Vec<GitCommit>, String> {
     let format = format!("--format={LOG_FORMAT}");
-    let mut args: Vec<String> = ["log", "--decorate=full", "--exclude=refs/stash", "--all", "--date-order", "--max-count=500"]
-        .map(String::from)
-        .into();
-    args.push(format);
-    args.extend(stash_bases(dir));
-    Ok(parse_log(&run_git(dir, args)?))
-}
-
-/// The commit each stash was made on (its first parent), each once.
-fn stash_bases(dir: &Path) -> Vec<String> {
-    let output = run_git(dir, ["stash", "list", "--format=%P"]).unwrap_or_default();
-    let mut bases: Vec<String> = Vec::new();
-    for base in output.lines().filter_map(|parents| parents.split_whitespace().next()) {
-        // Only hashes, so nothing here can be read as an option.
-        if base.bytes().all(|byte| byte.is_ascii_hexdigit()) && !bases.iter().any(|known| known == base) {
-            bases.push(base.to_string());
-        }
-    }
-    bases
+    let output = run_git(
+        dir,
+        ["log", "--decorate=full", "--exclude=refs/stash", "--all", "--date-order", "--max-count=500", &format],
+    )?;
+    Ok(parse_log(&output))
 }
 
 #[cfg(test)]
