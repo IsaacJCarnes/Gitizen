@@ -10,7 +10,14 @@ import { useBranchMenu } from "../Branches/useBranchMenu";
 import { OPERATION_IN_PROGRESS } from "../Stash/stashMenu";
 import { CherryPickDialog, CreateBranchDialog, CreateTagDialog } from "./CommitActionDialogs";
 import { DeleteTagDialog, ResetDialog, SquashDialog } from "./HistoryDialogs";
-import { commitsAfter, RESET_MODES, resetProblem, squashProblem } from "../../utils/history";
+import {
+  commitsAfter,
+  isOnRemote,
+  RESET_MODES,
+  resetProblem,
+  squashProblem,
+  undoLosesMerged,
+} from "../../utils/history";
 import { pluralize } from "../../utils/format";
 
 /** Rewriting the last commit of a branch. */
@@ -24,6 +31,7 @@ type Rewrite = "undo" | "amend";
  */
 type Dialog =
   | { kind: "confirmPushed"; rewrite: Rewrite }
+  | { kind: "confirmUndoMerge" }
   | { kind: "needsClean"; rewrite: Rewrite }
   | { kind: "createBranch" | "createTag" | "cherryPick" | "squash" }
   | { kind: "reset"; mode: ResetMode }
@@ -45,7 +53,8 @@ interface CommitContextMenuProps {
  * also offers undo and amend: on the current branch directly, on
  * another branch by switching to it first (asking to commit or stash local
  * changes before that). Rewriting a commit that is already on a remote asks
- * first, since it then has to be force-pushed.
+ * first, since it then has to be force-pushed. A merge can be undone (after
+ * asking) only while no remote branch has it.
  *
  * A commit that is the head of local branches also gets each branch's own
  * controls (rename, delete, merge and so on): inline for one branch, or a
@@ -209,6 +218,29 @@ export default function CommitContextMenu({
   }
   if (isHead || otherBranch) {
     const on = otherBranch ? ` on ${otherBranch}` : "";
+    const undoMergeBlocked =
+      busy ??
+      (isOnRemote(commits, commit.hash)
+        ? "This merge is already on the remote. Revert it instead"
+        : undefined);
+    const undo: MenuEntry = isMerge
+      ? {
+          label: `Undo merge${on}…`,
+          // Without a branch (a detached HEAD) there is nothing to move back.
+          disabled: Boolean(undoMergeBlocked ?? (isHead ? detached : undefined)),
+          title:
+            undoMergeBlocked ??
+            (isHead ? detached : undefined) ??
+            `Move ${otherBranch ?? status?.branch} back to before the merge`,
+          onSelect: () => setDialog({ kind: "confirmUndoMerge" }),
+        }
+      : {
+          label: `Undo commit${on}`,
+          title: otherBranch
+            ? `Switch to ${otherBranch} and undo its last commit, keeping its changes staged`
+            : "Undo it and keep its changes staged",
+          onSelect: () => choose("undo"),
+        };
     entries.push(
       "separator",
       {
@@ -216,16 +248,7 @@ export default function CommitContextMenu({
         title: otherBranch ? `Switch to ${otherBranch} and amend its last commit` : undefined,
         onSelect: () => choose("amend"),
       },
-      {
-        label: `Undo commit${on}`,
-        disabled: isMerge,
-        title: isMerge
-          ? "Merge commits can't be undone here"
-          : otherBranch
-            ? `Switch to ${otherBranch} and undo its last commit, keeping its changes staged`
-            : "Undo it and keep its changes staged",
-        onSelect: () => choose("undo"),
-      },
+      undo,
     );
   }
   entries.push(
@@ -267,6 +290,26 @@ export default function CommitContextMenu({
             This commit is already on the remote. Changing it rewrites history, so Push becomes a
             force push afterwards, and anyone who pulled the commit will have to reconcile.
           </p>
+        </ConfirmModal>
+      )}
+      {dialog?.kind === "confirmUndoMerge" && (
+        <ConfirmModal
+          title="Undo the merge?"
+          confirmLabel="Undo merge"
+          onConfirm={() => runWhenClean("undo", false)}
+          onDismiss={closeDialog}
+        >
+          <p>
+            {otherBranch ? `Gitizen switches to ${otherBranch}, which` : status?.branch} goes back to how it
+            was before <q>{commit.message}</q>. Conflicts you resolved in the merge would have to be
+            resolved again.
+          </p>
+          {undoLosesMerged(commits, commit) && (
+            <p>
+              <b>Some of the merged commits are on no other branch, tag or remote</b>, so they won&apos;t be in
+              the history any more (git&apos;s reflog keeps them for a while).
+            </p>
+          )}
         </ConfirmModal>
       )}
       {dialog?.kind === "needsClean" && otherBranch && (

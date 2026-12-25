@@ -167,6 +167,14 @@ export function useCommitForm({
       await runOperation(async () => {
         // Another branch's tip: switch to that branch so it is the last commit.
         if (branch) await gitizen.checkout(branch);
+        if (commit.parents.length > 1) {
+          // Undoing a merge leaves nothing to commit again, so the form
+          // stays as it is.
+          await gitizen.undoMerge(commit.hash);
+          setAmending(false);
+          selectCommit(null);
+          return;
+        }
         await gitizen.undoLastCommit();
         if (pendingForcePush.current) setNeedsForcePush(true);
         pendingForcePush.current = false;

@@ -150,8 +150,10 @@ export interface GitOperations {
   markPushedCommitRewritten: () => void;
   /**
    * Undoes `commit`, keeping its changes staged, and puts its message back
-   * in the commit form (unless the form already has a summary). `commit` is
-   * the tip of the current branch, or of `branch`, which is checked out first.
+   * in the commit form (unless the form already has a summary). A merge that
+   * is only local is undone by moving the branch back to before it, keeping
+   * nothing. `commit` is the tip of the current branch, or of `branch`, which
+   * is checked out first.
    */
   undoLastCommit: (commit: GitCommit, branch?: string) => Promise<void>;
   /**

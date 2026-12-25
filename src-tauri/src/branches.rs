@@ -1,8 +1,8 @@
 //! Managing local branches: switching to one with uncommitted changes
 //! (leaving them stashed or bringing them along), and from their
 //! right-click menu renaming and deleting them, and bringing another branch
-//! into the current one by merging, rebasing onto it, or squashing it into
-//! a single commit.
+//! into the current one by merging (and undoing that while it is only
+//! local), rebasing onto it, or squashing it into a single commit.
 
 use ts_rs::TS;
 use std::path::Path;
@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;
 
-use crate::conflicts::unless_conflicted;
+use crate::conflicts::{require_no_operation, unless_conflicted};
 use crate::git::repository::{
-    assert_branch_name, assert_new_branch_name, current_branch, git_path, require_clean,
+    assert_branch_name, assert_hash, assert_new_branch_name, current_branch, git_path, require_clean,
     require_current_branch, Repo,
 };
 use crate::git::runner::run_git;
@@ -193,6 +193,44 @@ fn merge_in(dir: &Path, name: &str, fast_forward: bool) -> Result<(), String> {
         ));
     }
     run_git(dir, ["merge", "--ff-only", name]).map(drop)
+}
+
+/// Undoes merge commit `hash`, the last commit of the current branch, by
+/// moving the branch back to where it was before the merge. Only for a merge
+/// no remote branch has yet. Uncommitted changes to files the merge didn't
+/// touch are kept; it is refused if they touch the same files.
+#[tauri::command]
+pub async fn undo_merge(repo: Repo<'_>, hash: String) -> Result<(), String> {
+    undo_merge_in(&repo.require()?, &hash)
+}
+
+/// `undo_merge` in the repository at `dir`.
+fn undo_merge_in(dir: &Path, hash: &str) -> Result<(), String> {
+    let hash = assert_hash(hash)?;
+    let branch = require_current_branch(dir, "undoing a merge")?;
+    require_no_operation(dir, "undoing a merge")?;
+    // "<head> <parent> <parent>...": a merge has at least two parents.
+    let line = run_git(dir, ["rev-list", "--parents", "-n", "1", "HEAD"])?;
+    let mut commits = line.split_whitespace();
+    if commits.next() != Some(hash) {
+        return Err(format!("Only the last commit of {branch} can be undone."));
+    }
+    let (Some(before), Some(_)) = (commits.next(), commits.next()) else {
+        return Err("That commit isn't a merge.".into());
+    };
+    let remotes = run_git(dir, ["for-each-ref", "--contains", hash, "--format=%(refname:short)", "refs/remotes"])?;
+    if let Some(remote) = remotes.lines().next() {
+        return Err(format!("This merge is already on {remote}, so it can't be undone. Revert it instead."));
+    }
+    // --keep never touches uncommitted changes: it refuses instead when the
+    // merge changed the same files.
+    run_git(dir, ["reset", "-q", "--keep", before]).map(drop).map_err(|error| {
+        if has_changes(dir, &[]).unwrap_or(false) {
+            format!("Commit or stash your changes before undoing the merge: it changed some of the same files. {error}")
+        } else {
+            error
+        }
+    })
 }
 
 /// Replays the current branch's own commits on top of `name`. Needs a
@@ -414,6 +452,45 @@ mod tests {
         assert!(dir.join("s1.txt").exists() && dir.join("s2.txt").exists());
         assert_eq!(count(&dir, "side"), "3");
         assert!(squash_in(&dir, "main", "Nothing").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undoes_a_merge_that_is_only_local() {
+        let dir = diverged();
+        let head = || git(&dir, &["rev-parse", "HEAD"]).trim().to_string();
+        let before = head();
+        assert!(undo_merge_in(&dir, &before).unwrap_err().contains("isn't a merge"));
+        merge_in(&dir, "side", false).unwrap();
+        let merge = head();
+        assert!(undo_merge_in(&dir, &before).unwrap_err().contains("last commit"));
+
+        // Changes to a file the merge brought in: refused, nothing moves.
+        std::fs::write(dir.join("s1.txt"), "edited\n").unwrap();
+        assert!(undo_merge_in(&dir, &merge).unwrap_err().contains("Commit or stash"));
+        assert_eq!((head(), std::fs::read_to_string(dir.join("s1.txt")).unwrap()), (merge.clone(), "edited\n".into()));
+        git(&dir, &["checkout", "-q", "--", "s1.txt"]);
+
+        // Other changes, staged or new, are kept; side stays as it was.
+        std::fs::write(dir.join("base.txt"), "edited\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        git(&dir, &["add", "base.txt", "new.txt"]);
+        undo_merge_in(&dir, &merge).unwrap();
+        assert_eq!(head(), before);
+        assert!(!dir.join("s1.txt").exists() && dir.join("m.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("base.txt")).unwrap(), "edited\n");
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "new\n");
+        assert_eq!(count(&dir, "side"), "3");
+        git(&dir, &["reset", "-q", "--hard"]);
+
+        // Once a remote branch has the merge (even below its tip), it stays.
+        merge_in(&dir, "side", false).unwrap();
+        let merge = head();
+        let later = git(&dir, &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Later"]);
+        git(&dir, &["update-ref", "refs/remotes/origin/main", later.trim()]);
+        assert!(undo_merge_in(&dir, &merge).unwrap_err().contains("origin/main"));
+        assert_eq!(head(), merge);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

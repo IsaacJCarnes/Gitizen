@@ -110,6 +110,7 @@ pub fn run() {
             branches::rename_branch,
             branches::delete_branch,
             branches::merge_branch,
+            branches::undo_merge,
             branches::rebase_onto_branch,
             branches::squash_merge_branch,
             conflicts::resolve_conflict,

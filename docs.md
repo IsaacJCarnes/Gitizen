@@ -94,7 +94,8 @@ Right-click any commit in the history for:
 - The branch entries (rename, delete, merge, rebase, squash) of the branch at that commit; when several branches point at it, one submenu per branch.
 - On the last commit of a branch, **Amend commit…** and **Undo commit**:
   - Amend fills the commit form with the commit's message and switches it to **Amend last commit**, so it can be reworded or have staged changes added. **Cancel** leaves amend mode.
-  - Undo removes the commit but keeps its changes staged and puts its message back in the commit form (unless you are already writing one). Undoing the first commit leaves the branch with no commits; merge commits can't be undone.
+  - Undo removes the commit but keeps its changes staged and puts its message back in the commit form (unless you are already writing one). Undoing the first commit leaves the branch with no commits.
+  - On a merge commit, **Undo merge…** takes its place: after asking, the branch goes back to how it was before the merge. Only for a merge no remote branch has yet (the item is off otherwise; use **Revert commit**). Uncommitted changes are kept, unstaged; it is refused if they touch files the merge changed.
   - On a branch that isn't checked out, Gitizen switches to it first. If you have uncommitted changes, it asks whether to commit them first or stash them and continue.
   - A commit that is already on the remote asks first, since the next push then has to be a force push.
 - **Revert commit**: adds a commit to the current branch that undoes this one (a merge is undone against its first parent). Needs no uncommitted changes to tracked files; conflicts open the conflict editor.

@@ -38,6 +38,7 @@ export const gitizen: GitizenApi = {
   saveWorkingFile: (path, text) => invoke(Command.SaveWorkingFile, { path, text }),
   commit: (message, amend) => invoke(Command.Commit, { message, amend }),
   undoLastCommit: () => invoke(Command.UndoLastCommit),
+  undoMerge: (hash) => invoke(Command.UndoMerge, { hash }),
   stashChanges: (message, paths) => invoke(Command.StashChanges, { message, paths }),
   popStash: (hash) => invoke(Command.PopStash, { hash }),
   dropStash: (branch, hash) => invoke(Command.DropStash, { branch, hash }),

@@ -85,6 +85,7 @@ export const Command = {
   RenameBranch: "rename_branch",
   DeleteBranch: "delete_branch",
   MergeBranch: "merge_branch",
+  UndoMerge: "undo_merge",
   RebaseOntoBranch: "rebase_onto_branch",
   SquashMergeBranch: "squash_merge_branch",
   ResolveConflict: "resolve_conflict",
@@ -202,8 +203,14 @@ export interface GitizenApi {
    * its changes plus what is staged now, under `message`.
    */
   commit(message: string, amend?: boolean): Promise<void>;
-  /** Undoes the last commit, keeping its changes staged. Rejects for merge commits. */
+  /** Undoes the last commit, keeping its changes staged. Rejects for merge commits (see `undoMerge`). */
   undoLastCommit(): Promise<void>;
+  /**
+   * Undoes merge commit `hash`, the current branch's last commit, moving the
+   * branch back to before the merge. Rejects once a remote branch has it, or
+   * when uncommitted changes touch the files it changed (others are kept).
+   */
+  undoMerge(hash: string): Promise<void>;
   /**
    * Stashes `paths` (every change when left out), untracked files too, on
    * the current branch. When the branch has a stash already, the changes
