@@ -1,10 +1,11 @@
 //! A branch's stashes: stashing all changes or single files, popping one
-//! back, or discarding one. Every stash made on a branch is listed (other
-//! tools may have made several); Gitizen itself keeps adding to the newest.
+//! back, or discarding one. A branch can have several stashes, and all of
+//! them are listed; new changes become a stash of their own or are added to
+//! one it already has (see `StashTarget`).
 //!
-//! Stashing while the branch already has a stash adds to its newest: both
-//! sets of changes are merged in the working tree (where they may conflict,
-//! to be resolved in the conflict editor) and saved again as one stash.
+//! Adding to a stash merges both sets of changes in the working tree (where
+//! they may conflict, to be resolved in the conflict editor) and saves them
+//! again as one stash, which is then the newest.
 //! Popping a stash whose changes conflict with the branch stops the same
 //! way. While either is stopped, a small JSON file in the git folder says
 //! what was going on, so it can be finished or undone later, even after a
@@ -63,6 +64,20 @@ enum Kind {
 pub enum StashOutcome {
     Done,
     Conflicts,
+}
+
+/// Where stashed changes go.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum StashTarget {
+    /// Added to the branch's newest stash, or a new one when it has none.
+    #[default]
+    Newest,
+    /// A stash of their own, beside any the branch has.
+    New,
+    /// Added to the branch's stash `hash`.
+    Existing { hash: String },
 }
 
 /// One of a branch's stashes, as the history and sidebar show it.
@@ -313,26 +328,38 @@ fn stash_diff_in(dir: &Path, hash: &str, path: &str, ignore_whitespace: Option<b
     run_diff(dir, args)
 }
 
-/// Stashes `paths` (all changes when empty) on the current branch. If the
-/// branch has a stash already, the changes are added to it instead of
-/// making a second one; that may stop on conflicts between the two, which
-/// `finish_in` (after resolving) or `abort_in` then settle.
+/// Stashes `paths` (all changes when empty) on the current branch, `into`
+/// a new stash or one the branch has (its newest when left out). Adding to
+/// one may stop on conflicts between the two, which `finish_in` (after
+/// resolving) or `abort_in` then settle.
 #[tauri::command]
 pub async fn stash_changes(
     repo: Repo<'_>,
     message: String,
     paths: Option<Vec<String>>,
+    into: Option<StashTarget>,
 ) -> Result<StashOutcome, String> {
-    stash_in(&repo.require()?, message.trim(), &paths.unwrap_or_default())
+    stash_into(&repo.require()?, message.trim(), &paths.unwrap_or_default(), &into.unwrap_or_default())
 }
 
-/// `stash_changes` in the repository at `dir`, with `message` already trimmed.
+/// Stashes `paths` into the current branch's newest stash (see `stash_into`).
 pub(crate) fn stash_in(dir: &Path, message: &str, paths: &[String]) -> Result<StashOutcome, String> {
+    stash_into(dir, message, paths, &StashTarget::Newest)
+}
+
+/// `stash_changes` in the repository at `dir`, with `message` already
+/// trimmed. A stash that is added to keeps its own message.
+fn stash_into(dir: &Path, message: &str, paths: &[String], into: &StashTarget) -> Result<StashOutcome, String> {
     let branch = branch_for_stash(dir)?;
     if !has_changes(dir, paths)? {
         return Err("There are no changes to stash.".into());
     }
-    let Some((existing, _)) = find_branch_stash(dir, &branch)? else {
+    let existing = match into {
+        StashTarget::Newest => find_branch_stash(dir, &branch)?.map(|(hash, _)| hash),
+        StashTarget::New => None,
+        StashTarget::Existing { hash } => Some(pick_branch_stash(dir, &branch, Some(hash))?),
+    };
+    let Some(existing) = existing else {
         let message = if message.is_empty() { "Stashed with Gitizen" } else { message };
         push(dir, message, paths)?;
         return Ok(StashOutcome::Done);
@@ -652,6 +679,41 @@ mod tests {
         assert!(pop_in(&dir, Some(&stashes[1].hash)).unwrap_err().contains("no longer"));
         git(&dir, &["checkout", "-q", "-b", "other"]);
         assert!(drop_in(&dir, None, Some(&stashes[0].hash)).unwrap_err().contains("no longer"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stashes_into_a_new_stash_or_the_one_picked() {
+        let dir = repo();
+        let stash = |file: &str, message: &str, into: &StashTarget| {
+            std::fs::write(dir.join(file), format!("{file}\n")).unwrap();
+            stash_into(&dir, message, &[], into)
+        };
+        // Three stashes side by side on the same commit.
+        for message in ["first", "second", "third"] {
+            assert_eq!(stash(message, message, &StashTarget::New).unwrap(), StashOutcome::Done);
+        }
+        let messages = || stashes_in(&dir).unwrap().into_iter().map(|stash| stash.message).collect::<Vec<_>>();
+        assert_eq!(messages(), ["third", "second", "first"]);
+
+        // Added to the middle one, which keeps its message; the others stay.
+        let before = stashes_in(&dir).unwrap();
+        let second = StashTarget::Existing { hash: before[1].hash.clone() };
+        assert_eq!(stash("more.txt", "", &second).unwrap(), StashOutcome::Done);
+        assert_eq!(messages(), ["second", "third", "first"]);
+        let after = stashes_in(&dir).unwrap();
+        let mut files: Vec<_> = after[0].files.iter().map(|file| file.path.as_str()).collect();
+        files.sort();
+        assert_eq!(files, ["more.txt", "second"]);
+        assert_eq!((&after[1].hash, &after[2].hash), (&before[0].hash, &before[2].hash));
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+
+        // A stash that is gone is refused, leaving the changes alone.
+        assert!(stash("late.txt", "", &second).unwrap_err().contains("no longer"));
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "?? late.txt\n");
+        let parsed: StashTarget = serde_json::from_str(r#"{"kind":"existing","hash":"abcd"}"#).unwrap();
+        assert_eq!(parsed, StashTarget::Existing { hash: "abcd".into() });
 
         let _ = std::fs::remove_dir_all(&dir);
     }

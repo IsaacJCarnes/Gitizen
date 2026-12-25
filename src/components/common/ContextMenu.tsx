@@ -95,7 +95,7 @@ function MenuEntries({ entries, onClose }: { entries: MenuEntry[]; onClose: () =
           <div
             key={`${entry.label}-${index}`}
             className="context-menu-item"
-            onPointerEnter={() => setOpen(submenu ? index : null)}
+            onPointerEnter={() => setOpen(submenu && !entry.disabled ? index : null)}
           >
             <button
               role="menuitem"

@@ -21,6 +21,7 @@ import type {
   SavedCommandKind,
   ImageVersions,
   StashOutcome,
+  StashTarget,
 } from "./gitTypes";
 import type { GeneratedCommitMessage } from "./generated/GeneratedCommitMessage";
 
@@ -213,12 +214,12 @@ export interface GitizenApi {
   undoMerge(hash: string): Promise<void>;
   /**
    * Stashes `paths` (every change when left out), untracked files too, on
-   * the current branch. When the branch has a stash already, the changes
-   * are added to its newest, which may stop on conflicts between the two
+   * the current branch: `into` a new stash or one it has (its newest when
+   * left out). Adding to a stash may stop on conflicts between the two
    * ("conflicts") for the conflict editor, to finish with
    * `continueOperation` or undo with `abortOperation`.
    */
-  stashChanges(message: string, paths?: string[]): Promise<StashOutcome>;
+  stashChanges(message: string, paths?: string[], into?: StashTarget): Promise<StashOutcome>;
   /**
    * Applies one of the current branch's stashes (`hash`, or its newest when
    * left out) and drops it (needs nothing staged). Stops on conflicts with

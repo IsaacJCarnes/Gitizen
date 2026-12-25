@@ -24,7 +24,7 @@ export default function StashConflictModal(): React.JSX.Element | null {
   const text = {
     stash: {
       title: "These changes conflict with the stash",
-      intro: `The changes you are stashing and the stash already on ${branch} both change the same lines in:`,
+      intro: `The changes you are stashing and the stash on ${branch} they are being added to both change the same lines in:`,
       outro:
         "Resolve the conflicts to save everything together as one stash, or cancel to leave the stash and your changes as they were.",
     },

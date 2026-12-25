@@ -54,7 +54,7 @@ The goal is feature parity with popular desktop Git clients.
 - A renamed file is staged and unstaged with both its old and new path, so the rename moves as one change. Paths git no longer has anywhere (e.g. the old half of a staged rename) are skipped instead of failing.
 - Files are sorted by path, so a file keeps its place in the list when it is staged or unstaged.
 - Click a file to see its diff in the main panel: every uncommitted change against the last commit, staged and unstaged together, so the diff stays the same when the file is staged or unstaged. Untracked files show as entirely added. The file stays selected when it is staged or unstaged.
-- Right-click a file for **Discard changes…** and **Stash file** (or **Add file to stash**). Right-click the list header to stash every change.
+- Right-click a file for **Discard changes…** and **Stash file**. Right-click the list header to stash every change.
 
 ### Discarding changes
 - **Discard changes…** on a file puts it back the way it is in the last commit, staged and unstaged changes alike. A file the last commit doesn't have (untracked or newly added) is deleted, but only if git lists it as changed. Both paths of a rename are restored.
@@ -121,7 +121,7 @@ Right-click any commit in the history for:
 - A rebase shows **Rebase 2 out of 3** in the commit form, with **Continue rebase** and **Abort Rebase** instead of the commit button. Continuing keeps each commit's own message, drops a commit the resolution left empty, and may stop again on the next commit's conflicts.
 
 ### Stashing
-- A branch can have several stashes (made by other git tools, say); Gitizen lists them all but adds to the newest. **Stash all changes** (right-click **Uncommitted changes** or the Changes header) or **Stash file** (right-click a file) sets changes aside, untracked files included. When the branch already has a stash, the menus say **Add … to stash** and the new changes are combined with its newest into one stash.
+- A branch can have several stashes. **Stash all changes** (right-click **Uncommitted changes** or the Changes header) or **Stash file** (right-click a file) sets changes aside, untracked files included. When the checked-out commit already has stashes of the branch, the item opens a submenu: **New stash** makes another one beside them, and **Add to stash@{n}: …** combines the changes with that stash (its files are in the tooltip), which keeps its message and becomes the newest. Leaving changes behind when switching branches still adds them to the branch's newest stash.
 - The stash shows in the history as a dashed **Stash** node beside the commit it was made on. Click it to list its files in the sidebar and see what it changes in each (read-only diffs), with **Pop stash** and **Discard stash** in place of the commit form. With several stashes it opens on the first one made, the heading says which (**Stash 1 of 4**), and ‹ › arrows beside it step through the others; Pop, Discard and the diffs act on the one shown. Right-clicking the node offers the same for that stash. Another branch's stash offers **Switch to <branch> and pop** instead, and can be discarded without switching.
 - Popping over uncommitted changes to the same files sets those changes aside, pops the stash, then merges the changes back in. Where they change the same lines as the stash, the conflict editor opens (the stash on one side, your changes on the other); cancelling puts the stash and your changes back as they were.
 - **Pop stash** brings the changes back and removes the stash; it needs nothing staged. **Discard stash** deletes it for good, after the usual warning.
@@ -178,7 +178,7 @@ src-tauri/               Rust backend (Tauri 2)
     clone.rs             Cloning from a URL, listing the account's GitHub repositories, picking a folder
     github.rs            GitHub sign-in through git's credential helper (or a token), and GitHub's REST API
     conflicts.rs         Stopped operations and conflicted files: conflict editor data, resolve, continue, abort, AI resolve, merge tool
-    stash.rs             A branch's stashes: stash (adding to the newest), pop, drop, and their conflicts
+    stash.rs             A branch's stashes: stash (a new one, or adding to one), pop, drop, and their conflicts
     discard.rs           Discarding files and single lines
     edit_file.rs         Reading and saving working-tree files for the in-app editor
     ai_commit.rs         AI commit messages, and running a user's shell command with a timeout

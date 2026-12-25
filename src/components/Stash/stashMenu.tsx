@@ -42,32 +42,50 @@ export function popLabel(stash: BranchStash, currentBranch: string | null | unde
       };
 }
 
+/** How much of a stash's message its menu item shows. */
+const MAX_MESSAGE = 40;
+
 /**
  * A menu item that stashes `paths` (every change when empty) on the
- * current branch, e.g. "Stash file". When the branch has a stash already,
- * the item adds to its newest instead ("Add file to stash").
+ * current branch, e.g. "Stash file". When the checked-out commit already
+ * has stashes of the branch, it opens a submenu to make a new stash or add
+ * to any one of them.
  */
 export function stashItem(
   {
-    branchStash,
+    headStashes,
     status,
     conflicts,
     stashChanges,
-  }: Pick<GitOperations, "branchStash" | "status" | "conflicts" | "stashChanges">,
+  }: Pick<GitOperations, "headStashes" | "status" | "conflicts" | "stashChanges">,
   paths: string[],
   what: string,
 ): MenuItem {
   let blocked: string | undefined;
   if (conflicts.operation !== null) blocked = OPERATION_IN_PROGRESS;
   else if (status?.branch === null) blocked = "Check out a branch to stash changes on it";
-  return {
-    label: branchStash ? `Add ${what} to stash` : `Stash ${what}`,
+  const label = `Stash ${what}`;
+  const asNew = {
+    title: blocked ?? `Set aside in a stash of its own on ${status?.branch}, to bring back later`,
     disabled: Boolean(blocked),
-    title:
-      blocked ??
-      (branchStash
-        ? `Add to the stash on ${status?.branch}, which then holds both`
-        : `Set aside in a stash on ${status?.branch}, to bring back later`),
-    onSelect: () => void stashChanges("", paths),
+    onSelect: () => void stashChanges("", paths, { kind: "new" }),
+  };
+  if (headStashes.length === 0) return { label, ...asNew };
+  return {
+    label,
+    disabled: Boolean(blocked),
+    title: blocked,
+    submenu: [
+      { label: "New stash", ...asNew },
+      "separator",
+      ...headStashes.map(({ hash, index, message, files }): MenuItem => {
+        const short = message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1)}…` : message;
+        return {
+          label: `Add to stash@{${index}}: ${short}`,
+          title: `${message}\n${files.map((file) => file.path).join("\n")}`,
+          onSelect: () => void stashChanges("", paths, { kind: "existing", hash }),
+        };
+      }),
+    ],
   };
 }

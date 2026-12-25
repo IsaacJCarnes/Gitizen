@@ -13,6 +13,7 @@ import type {
   ResetMode,
   Resolution,
   StashOutcome,
+  StashTarget,
   WorkingState,
 } from "../../shared/gitTypes";
 import { gitizen } from "../api/gitizen";
@@ -157,18 +158,21 @@ export interface GitOperations {
    */
   undoLastCommit: (commit: GitCommit, branch?: string) => Promise<void>;
   /**
-   * Stashes `paths` (all changes when left out) into the current branch's
-   * newest stash (a new one when it has none). Resolves to true once stashed; false on failure, or when adding
-   * to the stash stopped on conflicts (see `stashConflict`).
+   * Stashes `paths` (all changes when left out) `into` a new stash or one
+   * the current branch has (its newest when left out, or a new one when it
+   * has none). Resolves to true once stashed; false on failure, or when
+   * adding to a stash stopped on conflicts (see `stashConflict`).
    */
-  stashChanges: (message: string, paths?: string[]) => Promise<boolean>;
+  stashChanges: (message: string, paths?: string[], into?: StashTarget) => Promise<boolean>;
   /**
    * Every stash made on a branch (a branch may have several), newest first
    * within each branch, the current branch's first.
    */
   stashes: BranchStash[];
-  /** The current branch's newest stash (the one stashing adds to), or null. */
+  /** The current branch's newest stash (the one leaving changes adds to), or null. */
   branchStash: BranchStash | null;
+  /** The current branch's stashes made on the checked-out commit, newest first: the ones stashing offers to add to. */
+  headStashes: BranchStash[];
   /**
    * Applies and drops `branch`'s stash `hash` (the current branch's newest
    * when left out), switching to that branch first; false on failure or
@@ -616,8 +620,8 @@ export function useGitOperations({
   );
 
   const stashChanges = useCallback(
-    (message: string, paths?: string[]) =>
-      runStash("stash", () => gitizen.stashChanges(message, paths)),
+    (message: string, paths?: string[], into?: StashTarget) =>
+      runStash("stash", () => gitizen.stashChanges(message, paths, into)),
     [runStash],
   );
 
@@ -761,6 +765,10 @@ export function useGitOperations({
     () => stashes.find((stash) => stash.branch === status?.branch) ?? null,
     [stashes, status?.branch],
   );
+  const headStashes = useMemo(
+    () => stashes.filter((stash) => stash.branch === status?.branch && stash.base === headHash),
+    [stashes, status?.branch, headHash],
+  );
   const selectStash = useCallback(
     (stash: BranchStash): void => {
       // Selecting "Uncommitted changes" leaves any stash first.
@@ -800,6 +808,7 @@ export function useGitOperations({
     stashChanges,
     stashes,
     branchStash,
+    headStashes,
     popStash,
     selectStashFile,
     selectStash,
