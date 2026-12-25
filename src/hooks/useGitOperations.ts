@@ -219,9 +219,10 @@ export interface GitOperations {
   /**
    * Switches to `branch`. With uncommitted changes, first asks (through
    * `pendingSwitch`) whether to leave them on the current branch or bring
-   * them along, and resolves once that is answered and done.
+   * them along, and resolves once that is answered and done. `remoteBranch`
+   * ("origin/x") makes `branch` first when it doesn't exist, tracking it.
    */
-  checkoutBranch: (branch: string) => Promise<boolean>;
+  checkoutBranch: (branch: string, remoteBranch?: string) => Promise<boolean>;
   /** The branch waiting to be switched to until the user says what to do with the changes. */
   pendingSwitch: string | null;
   /** Answers `pendingSwitch`: leave or bring the changes, or null to stay put. */

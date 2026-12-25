@@ -1,7 +1,7 @@
 import "./CommitHistory.css";
 import { useMemo } from "react";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
-import type { BranchStash, GitCommit } from "../../../shared/gitTypes";
+import type { BranchStash, GitCommit, GitRef } from "../../../shared/gitTypes";
 import { buildCommitGraph, laneColor, type GraphNode } from "../../utils/commitGraph";
 import { useBranchColors } from "../../hooks/useBranchColors";
 import { useContextMenu } from "../../hooks/useContextMenu";
@@ -63,7 +63,8 @@ function findTrunk(commits: GitCommit[]): { hash: string; branch: string } | und
  * stash), as a node of its own too. Clicking a stash shows it;
  * right-clicking pops, applies or discards it.
  *
- * Double-clicking a local branch's badge checks that branch out. Branch
+ * Double-clicking a local branch's badge checks that branch out, and a
+ * remote branch's with no local branch yet makes one that tracks it. Branch
  * badges keep their colour once the branch is merged (see `branchColors`).
  */
 export default function CommitHistory(): React.JSX.Element {
@@ -83,6 +84,8 @@ export default function CommitHistory(): React.JSX.Element {
     discardFiles,
     checkoutBranch,
     repo,
+    branches,
+    remotes,
   } = git;
   const { confirmDiscard, discardDialog } = useDiscardConfirmation();
   // A commit's menu, or the "Uncommitted changes" row's (null) or a stash's.
@@ -144,6 +147,25 @@ export default function CommitHistory(): React.JSX.Element {
     if (commit && event.shiftKey) return selectCommit(commit, "range");
     const already = commit ? selectedCommits.length === 1 && selectedCommit?.hash === commit.hash : !selectedCommit;
     if (!already || selectedStash) selectCommit(commit);
+  };
+
+  /**
+   * What double-clicking a ref's badge checks out: a local branch, or the
+   * branch to make for a remote one ("x" for "origin/x"). Undefined for the
+   * checked-out branch, tags, and remote branches that have a local one.
+   */
+  const checkoutOf = (ref: GitRef): { title: string; run: () => void } | undefined => {
+    if (ref.type === "branch" && !ref.current) {
+      return { title: `Double-click to check out ${ref.name}`, run: () => void checkoutBranch(ref.name) };
+    }
+    const remote = ref.type === "remote" && remotes.find(({ name }) => ref.name.startsWith(`${name}/`));
+    if (!remote) return undefined;
+    const local = ref.name.slice(remote.name.length + 1);
+    if (local === status?.branch || branches.some((branch) => branch.name === local)) return undefined;
+    return {
+      title: `Double-click to check out ${local}, a new local branch tracking ${ref.name}`,
+      run: () => void checkoutBranch(local, ref.name),
+    };
   };
 
   // Popping, dropping or discarding needs nothing else in progress.
@@ -244,16 +266,14 @@ export default function CommitHistory(): React.JSX.Element {
                     const key = branchKey(ref);
                     // A branch's own colour, else (tags, unknown branches) the commit's.
                     const own = key === null ? undefined : branchColors[key];
+                    const checkout = checkoutOf(ref);
                     return (
                       <RefBadge
                         key={`${ref.type}:${ref.name}`}
                         gitRef={ref}
                         color={own === undefined ? color : laneColor(own)}
-                        onCheckout={
-                          ref.type === "branch" && !ref.current
-                            ? () => void checkoutBranch(ref.name)
-                            : undefined
-                        }
+                        onCheckout={checkout?.run}
+                        title={checkout?.title}
                       />
                     );
                   })}

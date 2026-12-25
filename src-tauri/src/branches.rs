@@ -106,24 +106,47 @@ pub enum ChangesOnSwitch {
     Bring,
 }
 
+/// The full name of remote branch `remote_branch` ("origin/x"), failing
+/// unless it exists.
+fn require_remote_branch(dir: &Path, remote_branch: &str) -> Result<String, String> {
+    let full = format!("refs/remotes/{remote_branch}");
+    run_git(dir, ["show-ref", "--verify", "--quiet", full.as_str()])
+        .map(|_| full)
+        .map_err(|_| format!("There is no remote branch named {remote_branch}"))
+}
+
 /// Switches to local branch `name`, first doing `changes` with any
 /// uncommitted changes. Leaving them stashes them on the current branch;
 /// if that branch already has a stash and the two conflict, it stops there
 /// ("conflicts", without switching) for the conflict editor, like stashing
 /// does. Bringing them fails, changing nothing, if `name` changes the same
-/// files.
+/// files. With `remote_branch` ("origin/x"), a `name` that doesn't exist yet
+/// is first made there, tracking it.
 #[tauri::command]
 pub async fn switch_branch(
     repo: Repo<'_>,
     name: String,
     changes: ChangesOnSwitch,
+    remote_branch: Option<String>,
 ) -> Result<StashOutcome, String> {
-    switch_in(&repo.require()?, &name, changes)
+    switch_in(&repo.require()?, &name, changes, remote_branch.as_deref())
 }
 
 /// `switch_branch` in the repository at `dir`.
-fn switch_in(dir: &Path, name: &str, changes: ChangesOnSwitch) -> Result<StashOutcome, String> {
-    let name = require_branch(dir, name)?;
+fn switch_in(
+    dir: &Path,
+    name: &str,
+    changes: ChangesOnSwitch,
+    remote_branch: Option<&str>,
+) -> Result<StashOutcome, String> {
+    // Set when `name` has to be made first, to the remote branch it tracks.
+    let tracks = match (require_branch(dir, name), remote_branch) {
+        (Err(_), Some(remote_branch)) => {
+            assert_new_branch_name(dir, name)?;
+            Some(require_remote_branch(dir, remote_branch)?)
+        }
+        (found, _) => found.map(|_| None)?,
+    };
     let dirty = has_changes(dir, &[])?;
     if dirty && changes == ChangesOnSwitch::Leave {
         let current = require_current_branch(dir, "leaving changes on it")?;
@@ -131,14 +154,23 @@ fn switch_in(dir: &Path, name: &str, changes: ChangesOnSwitch) -> Result<StashOu
             return Ok(StashOutcome::Conflicts);
         }
     }
-    match run_git(dir, ["checkout", name]) {
+    if let Some(remote) = &tracks {
+        run_git(dir, ["branch", "--track", name, remote.as_str()])?;
+    }
+    let switched = match run_git(dir, ["checkout", name]) {
         Ok(_) => Ok(StashOutcome::Done),
         // `name` changes some of the same files, so git won't carry the
         // changes over by itself: move them through a stash instead, which
         // may stop on conflicts for the conflict editor.
         Err(error) if dirty && error.contains("would be overwritten") => bring_in(dir, name),
         Err(error) => Err(error),
+    };
+    // A switch that failed doesn't leave the branch made for it behind (it
+    // has nothing the remote branch doesn't).
+    if switched.is_err() && tracks.is_some() && current_branch(dir).as_deref() != Some(name) {
+        let _ = run_git(dir, ["branch", "-D", name]);
     }
+    switched
 }
 
 /// Renames branch `name` to `new_name`. Its upstream setting moves along.
@@ -315,24 +347,68 @@ mod tests {
         // Bring: the edit (and a new file) come along to side.
         std::fs::write(dir.join("base.txt"), "edited\n").unwrap();
         std::fs::write(dir.join("new.txt"), "new\n").unwrap();
-        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Done);
+        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring, None).unwrap(), StashOutcome::Done);
         assert_eq!(current_branch(&dir).as_deref(), Some("side"));
         assert_eq!(porcelain(), " M base.txt\n?? new.txt\n");
 
         // Leave: they are stashed on side, and main is clean.
-        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Leave).unwrap(), StashOutcome::Done);
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Leave, None).unwrap(), StashOutcome::Done);
         assert_eq!(current_branch(&dir).as_deref(), Some("main"));
         assert_eq!(porcelain(), "");
         assert!(stashes().contains("On side: Left on side when switching to main"), "{}", stashes());
 
-        assert!(switch_in(&dir, "missing", ChangesOnSwitch::Bring).is_err());
+        assert!(switch_in(&dir, "missing", ChangesOnSwitch::Bring, None).is_err());
 
         // A clean tree just switches, whatever the choice.
-        switch_in(&dir, "side", ChangesOnSwitch::Leave).unwrap();
+        switch_in(&dir, "side", ChangesOnSwitch::Leave, None).unwrap();
         assert_eq!(current_branch(&dir).as_deref(), Some("side"));
         assert_eq!(stashes().lines().count(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switches_to_a_remote_branch_by_making_a_local_one() {
+        // A clone of `diverged` with feature/x only on its remote, "origin".
+        let origin = diverged();
+        git(&origin, &["branch", "feature/x", "side"]);
+        let dir = new_repo("remote-switch");
+        git(&dir, &["remote", "add", "origin", &origin.to_string_lossy()]);
+        git(&dir, &["fetch", "-q", "origin"]);
+        git(&dir, &["checkout", "-q", "-B", "main", "origin/main"]);
+        let exists = |name: &str| require_branch(&dir, name).is_ok();
+
+        // Without the remote branch named, or with one that doesn't exist, it fails.
+        assert!(switch_in(&dir, "feature/x", ChangesOnSwitch::Bring, None).is_err());
+        assert!(switch_in(&dir, "nope", ChangesOnSwitch::Bring, Some("origin/nope")).unwrap_err().contains("origin/nope"));
+        assert!(switch_in(&dir, "-f", ChangesOnSwitch::Bring, Some("origin/feature/x")).is_err());
+
+        // With the index locked, the switch fails and leaves no branch behind.
+        let lock = dir.join(".git").join("index.lock");
+        std::fs::write(&lock, "").unwrap();
+        assert!(switch_in(&dir, "feature/x", ChangesOnSwitch::Bring, Some("origin/feature/x")).is_err());
+        std::fs::remove_file(&lock).unwrap();
+        assert!(!exists("feature/x"));
+        assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+
+        // Leaving changes on main: they are stashed there, and the new
+        // branch tracks the remote one.
+        std::fs::write(dir.join("base.txt"), "edited\n").unwrap();
+        let switched = switch_in(&dir, "feature/x", ChangesOnSwitch::Leave, Some("origin/feature/x"));
+        assert_eq!(switched.unwrap(), StashOutcome::Done);
+        assert_eq!(current_branch(&dir).as_deref(), Some("feature/x"));
+        assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(), "origin/feature/x");
+        assert!(dir.join("s2.txt").exists());
+        assert!(git(&dir, &["stash", "list"]).contains("On main: Left on main"));
+
+        // Once it exists, the local branch is used as it is.
+        commit_file(&dir, "mine.txt", "mine\n");
+        switch_in(&dir, "main", ChangesOnSwitch::Bring, None).unwrap();
+        switch_in(&dir, "feature/x", ChangesOnSwitch::Bring, Some("origin/feature/x")).unwrap();
+        assert!(dir.join("mine.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&origin);
     }
 
     #[test]
@@ -349,14 +425,14 @@ mod tests {
 
         // An edit to the middle line comes along, merged with side's change.
         std::fs::write(dir.join("f.txt"), "1\n2\nthree\n4\nfive\n").unwrap();
-        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Done);
+        assert_eq!(switch_in(&dir, "side", ChangesOnSwitch::Bring, None).unwrap(), StashOutcome::Done);
         assert_eq!(current_branch(&dir).as_deref(), Some("side"));
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n2\nthree\n4\n5\n");
         assert_eq!(git(&dir, &["stash", "list"]), "");
 
         // An edit to the line main changed conflicts on the way back.
         std::fs::write(dir.join("f.txt"), "one\n2\nthree\n4\nFIVE\n").unwrap();
-        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring, None).unwrap(), StashOutcome::Conflicts);
         assert_eq!(current_branch(&dir).as_deref(), Some("main"));
         assert_eq!(conflicts_in(&dir).unwrap().operation, Some(Operation::StashPop));
 
@@ -366,7 +442,7 @@ mod tests {
         assert!(git(&dir, &["stash", "list"]).contains("On side: Bringing changes to main"));
         git(&dir, &["checkout", "-q", "side"]);
         git(&dir, &["stash", "pop", "-q"]);
-        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring).unwrap(), StashOutcome::Conflicts);
+        assert_eq!(switch_in(&dir, "main", ChangesOnSwitch::Bring, None).unwrap(), StashOutcome::Conflicts);
         std::fs::write(dir.join("f.txt"), "one\n2\nthree\n4\nFIVE\n").unwrap();
         git(&dir, &["add", "f.txt"]);
         continue_in(&dir).unwrap();

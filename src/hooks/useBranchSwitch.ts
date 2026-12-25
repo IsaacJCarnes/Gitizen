@@ -23,12 +23,19 @@ export function useBranchSwitch({ status, runOperation, runStash }: BranchSwitch
   const [pendingSwitch, setPendingSwitch] = useState<string | null>(null);
   // Settles the `checkoutBranch` call waiting on `pendingSwitch`.
   const settleSwitch = useRef<((switched: boolean) => void) | null>(null);
+  // The remote branch to make the `pendingSwitch` branch from, if it is new.
+  const pendingRemote = useRef<string | undefined>(undefined);
 
   const checkoutBranch = useCallback(
-    (branch: string): Promise<boolean> => {
-      if (!status?.files.length) return runOperation(() => gitizen.checkout(branch));
+    (branch: string, remoteBranch?: string): Promise<boolean> => {
+      if (!status?.files.length) {
+        return runOperation(() =>
+          remoteBranch ? gitizen.switchBranch(branch, "bring", remoteBranch) : gitizen.checkout(branch),
+        );
+      }
       // Ask first; a switch still waiting on an answer is dropped.
       settleSwitch.current?.(false);
+      pendingRemote.current = remoteBranch;
       setPendingSwitch(branch);
       return new Promise((resolve) => {
         settleSwitch.current = resolve;
@@ -49,7 +56,8 @@ export function useBranchSwitch({ status, runOperation, runStash }: BranchSwitch
       // Leaving them may stop on conflicts with the branch's stash, which
       // the stash conflict warning then explains.
       const kind = changes === "leave" ? "stash" : "bring";
-      settle?.(await runStash(kind, () => gitizen.switchBranch(pendingSwitch, changes)));
+      const remoteBranch = pendingRemote.current;
+      settle?.(await runStash(kind, () => gitizen.switchBranch(pendingSwitch, changes, remoteBranch)));
     },
     [pendingSwitch, runStash],
   );

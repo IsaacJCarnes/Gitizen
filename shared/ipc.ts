@@ -326,9 +326,11 @@ export interface GitizenApi {
    * Switches to local branch `name`, first leaving any uncommitted changes
    * on the current branch (stashed, which may stop on conflicts with its
    * stash like `stashChanges`, without switching) or bringing them along
-   * (rejects, changing nothing, when `name` changes the same files).
+   * (rejects, changing nothing, when `name` changes the same files). With
+   * `remoteBranch` ("origin/x"), a `name` that doesn't exist yet is made
+   * first, tracking it.
    */
-  switchBranch(name: string, changes: ChangesOnSwitch): Promise<StashOutcome>;
+  switchBranch(name: string, changes: ChangesOnSwitch, remoteBranch?: string): Promise<StashOutcome>;
   /**
    * Adds a commit to the current branch that undoes `hash` (a merge against
    * its first parent). Needs a clean working tree; conflicts stop it for the
