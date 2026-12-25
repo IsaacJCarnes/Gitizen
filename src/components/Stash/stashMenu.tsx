@@ -11,6 +11,13 @@ export const OPERATION_IN_PROGRESS = "Finish or abort the operation in progress 
 export const POP_TITLE =
   "Bring the stashed changes back to the working directory and remove the stash";
 
+/** What Apply stash does, for its button and menu item. */
+export function applyTitle(stash: BranchStash, currentBranch: string | null | undefined): string {
+  return stash.branch === currentBranch
+    ? "Bring the stashed changes back to the working directory and keep the stash"
+    : `Bring the changes stashed on ${stash.branch} to ${currentBranch ?? "the working directory"} and keep the stash`;
+}
+
 /** What `confirmDiscard` needs to drop one of a branch's stashes. */
 export function discardStashRequest(
   { dropStash }: Pick<GitOperations, "dropStash">,

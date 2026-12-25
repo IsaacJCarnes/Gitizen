@@ -122,9 +122,11 @@ Right-click any commit in the history for:
 
 ### Stashing
 - A branch can have several stashes. **Stash all changes** (right-click **Uncommitted changes** or the Changes header) or **Stash file** (right-click a file) sets changes aside, untracked files included. When the checked-out commit already has stashes of the branch, the item opens a submenu: **New stash** makes another one beside them, and **Add to stash@{n}: …** combines the changes with that stash (its files are in the tooltip), which keeps its message and becomes the newest. Leaving changes behind when switching branches still adds them to the branch's newest stash.
-- The stash shows in the history as a dashed **Stash** node beside the commit it was made on. Click it to list its files in the sidebar and see what it changes in each (read-only diffs), with **Pop stash** and **Discard stash** in place of the commit form. With several stashes it opens on the first one made, the heading says which (**Stash 1 of 4**), and ‹ › arrows beside it step through the others; Pop, Discard and the diffs act on the one shown. Right-clicking the node offers the same for that stash. Another branch's stash offers **Switch to <branch> and pop** instead, and can be discarded without switching.
+- The stash shows in the history as a dashed **Stash** node beside the commit it was made on. Click it to list its files in the sidebar and see what it changes in each (read-only diffs), with **Pop stash**, **Apply stash** and **Discard stash** in place of the commit form. With several stashes it opens on the first one made, the heading says which (**Stash 1 of 4**), and ‹ › arrows beside it step through the others; Pop, Apply, Discard and the diffs act on the one shown. Right-clicking the node offers the same for that stash. Another branch's stash offers **Switch to <branch> and pop** instead, and can be discarded without switching.
 - Popping over uncommitted changes to the same files sets those changes aside, pops the stash, then merges the changes back in. Where they change the same lines as the stash, the conflict editor opens (the stash on one side, your changes on the other); cancelling puts the stash and your changes back as they were.
 - **Pop stash** brings the changes back and removes the stash; it needs nothing staged. **Discard stash** deletes it for good, after the usual warning.
+- **Apply stash** brings the changes back like Pop but keeps the stash. It applies to the checked-out branch, also for a stash made on another one. Right-click a file in the stash's list for **Apply file**, which brings back only that file's changes. Conflicts work as for popping (**Finish applying stash**, **Abort Stash Apply**), and the stash is kept either way.
+- Popping or applying a stash that adds a new file is refused, before anything changes, when the working directory already has a file of that name.
 - If adding to the stash or popping it conflicts, a warning lists the files and offers to resolve them in the conflict editor or cancel, which puts the stash and your changes back exactly as they were. Once resolved, **Save stash** or **Finish popping stash** replaces the commit form, with **Abort Stash** or **Abort Stash Pop** beside it to cancel instead. A stopped stash operation is remembered in the git folder (`gitizen-stash.json`), so it can be finished or cancelled after a restart.
 - Stashing, popping and discarding need a checked-out branch and nothing else in progress.
 
@@ -178,7 +180,7 @@ src-tauri/               Rust backend (Tauri 2)
     clone.rs             Cloning from a URL, listing the account's GitHub repositories, picking a folder
     github.rs            GitHub sign-in through git's credential helper (or a token), and GitHub's REST API
     conflicts.rs         Stopped operations and conflicted files: conflict editor data, resolve, continue, abort, AI resolve, merge tool
-    stash.rs             A branch's stashes: stash (a new one, or adding to one), pop, drop, and their conflicts
+    stash.rs             A branch's stashes: stash (a new one, or adding to one), pop, apply (all or some files), drop, and their conflicts
     discard.rs           Discarding files and single lines
     edit_file.rs         Reading and saving working-tree files for the in-app editor
     ai_commit.rs         AI commit messages, and running a user's shell command with a timeout
@@ -231,7 +233,7 @@ src/                     UI (React)
                          `useMessageFields` (summary and description fields for dialogs that write a commit message)
     Branches/            Branch menu entries and the rename, delete and squash dialogs
     Conflicts/           Conflict banner, conflict editor, Mark resolved and Abort buttons
-    Stash/               Stash file list, Pop/Discard, finish button, conflict warning, shared stash menu items
+    Stash/               Stash file list, Pop/Apply/Discard, finish button, conflict warning, shared stash menu items
     EmptyRepositoryView/ Start screen before a repository is open
     ErrorModal/          Pops up failed operations; offers git init for non-repositories
     RepositoryHeader/    Top bar: repo switcher, branch switcher, sync controls and publish modal, GitHub account

@@ -71,6 +71,7 @@ pub fn run() {
             working_tree::undo_last_commit,
             stash::stash_changes,
             stash::pop_stash,
+            stash::apply_stash,
             stash::drop_stash,
             stash::stash_diff,
             image_diff::image_versions,

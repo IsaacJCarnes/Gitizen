@@ -1,18 +1,32 @@
 import "./Stash.css";
 import { useAppContext } from "../../context/AppContext";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
+import { useContextMenu } from "../../hooks/useContextMenu";
+import type { CommitFile } from "../../../shared/gitTypes";
+import { renamePaths } from "../../utils/format";
+import ContextMenu from "../common/ContextMenu";
 import FileListItem from "../common/FileListItem";
+import { OPERATION_IN_PROGRESS } from "./stashMenu";
 
 /**
  * Sidebar content while a stash is selected in the history: its message,
  * its branch and the files it changes. Clicking a file shows what the
- * stash changes in it. When the branch has several stashes, arrows beside
+ * stash changes in it; right-clicking one offers to apply just that file,
+ * keeping the stash. When the branch has several stashes, arrows beside
  * the heading step through them, oldest (first made) first.
  */
 export default function StashFileList(): React.JSX.Element | null {
-  const { selectedStash, selectedBranchStashes, selectStash, selectedStashFile, selectStashFile } =
-    useGitOperationsContext();
+  const {
+    selectedStash,
+    selectedBranchStashes,
+    selectStash,
+    selectedStashFile,
+    selectStashFile,
+    applyStash,
+    conflicts,
+  } = useGitOperationsContext();
   const { view, setView } = useAppContext();
+  const { menu, openMenu, closeMenu } = useContextMenu<CommitFile>();
   if (!selectedStash) return null;
 
   const count = selectedBranchStashes.length;
@@ -66,9 +80,28 @@ export default function StashFileList(): React.JSX.Element | null {
               selectStashFile(file);
               setView("diff");
             }}
+            onContextMenu={(event) => openMenu(event, file)}
           />
         ))}
       </ul>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          entries={[
+            {
+              label: "Apply file",
+              disabled: conflicts.operation !== null,
+              title:
+                conflicts.operation !== null
+                  ? OPERATION_IN_PROGRESS
+                  : "Bring only this file's stashed changes to the working directory and keep the stash",
+              onSelect: () => void applyStash(selectedStash.hash, renamePaths(menu.target)),
+            },
+          ]}
+          onClose={closeMenu}
+        />
+      )}
     </>
   );
 }

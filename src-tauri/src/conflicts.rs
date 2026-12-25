@@ -34,6 +34,8 @@ pub enum Operation {
     Stash,
     /// Popping the branch's stash, which conflicted with the branch.
     StashPop,
+    /// Applying a stash (or some of its files) while keeping it.
+    StashApply,
 }
 
 impl Operation {
@@ -42,7 +44,7 @@ impl Operation {
     pub(crate) fn git_name(self) -> &'static str {
         match self {
             Operation::Merge | Operation::Squash => "merge",
-            Operation::Stash | Operation::StashPop => "stash",
+            Operation::Stash | Operation::StashPop | Operation::StashApply => "stash",
             Operation::CherryPick => "cherry-pick",
             Operation::Rebase => "rebase",
             Operation::Revert => "revert",
@@ -144,10 +146,10 @@ fn branch_names(dir: &Path, operation: Operation) -> (Option<String>, Option<Str
         // into the branch when popping.
         Operation::Stash => return (Some("stash".into()), Some("your changes".into())),
         // Popping onto uncommitted changes merges those back into the stash.
-        Operation::StashPop if crate::stash::pop_set_aside_changes(dir) => {
+        Operation::StashPop | Operation::StashApply if crate::stash::pop_set_aside_changes(dir) => {
             return (Some("your changes".into()), Some("stash".into()))
         }
-        Operation::StashPop => return (Some("stash".into()), current_branch(dir)),
+        Operation::StashPop | Operation::StashApply => return (Some("stash".into()), current_branch(dir)),
         _ => {}
     }
     // The first line of a file in the git folder (e.g. MERGE_HEAD), trimmed.
@@ -174,7 +176,7 @@ fn branch_names(dir: &Path, operation: Operation) -> (Option<String>, Option<Str
         Operation::Revert => read("REVERT_HEAD"),
         // SQUASH_MSG lists the squashed commits, newest (the branch tip) first.
         Operation::Squash => squashed_tip(dir),
-        Operation::Stash | Operation::StashPop | Operation::Rebase => None,
+        Operation::Stash | Operation::StashPop | Operation::StashApply | Operation::Rebase => None,
     };
     // The checked-out branch, or the short hash of a detached HEAD.
     let current = current_branch(dir).or_else(|| {
@@ -473,7 +475,7 @@ pub(crate) fn continue_in(dir: &Path) -> Result<(), String> {
             let message = prepared_message(dir).unwrap_or_else(|| "Squash merge".into());
             run_git(dir, ["commit", "-m", message.as_str()])
         }
-        Operation::Stash | Operation::StashPop => return crate::stash::finish_in(dir),
+        Operation::Stash | Operation::StashPop | Operation::StashApply => return crate::stash::finish_in(dir),
         operation => run_git(dir, [operation.git_name(), "--continue"]),
     };
     unless_conflicted(dir, result.map(drop))
@@ -492,7 +494,7 @@ pub(crate) fn abort_in(dir: &Path) -> Result<(), String> {
         // A squash merge has no MERGE_HEAD for `merge --abort`; this is what
         // that does, and it clears SQUASH_MSG too.
         Operation::Squash => run_git(dir, ["reset", "--merge"]).map(drop),
-        Operation::Stash | Operation::StashPop => crate::stash::abort_in(dir),
+        Operation::Stash | Operation::StashPop | Operation::StashApply => crate::stash::abort_in(dir),
         operation => run_git(dir, [operation.git_name(), "--abort"]).map(drop),
     }
 }

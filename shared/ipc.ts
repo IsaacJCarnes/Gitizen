@@ -48,6 +48,7 @@ export const Command = {
   CloseRepository: "close_repository",
   RepositoryExists: "repository_exists",
   PopStash: "pop_stash",
+  ApplyStash: "apply_stash",
   DropStash: "drop_stash",
   StashDiff: "stash_diff",
   Checkout: "checkout",
@@ -226,6 +227,12 @@ export interface GitizenApi {
    * the branch like `stashChanges`.
    */
   popStash(hash?: string): Promise<StashOutcome>;
+  /**
+   * Applies stash `hash` (any branch's) to the current branch and keeps it,
+   * or only its changes to `paths` (both paths of a rename). Needs nothing
+   * staged and stops on conflicts, like `popStash`.
+   */
+  applyStash(hash: string, paths?: string[]): Promise<StashOutcome>;
   /**
    * Deletes `branch`'s (the current branch's when left out) stash `hash`
    * (its newest when left out) for good.

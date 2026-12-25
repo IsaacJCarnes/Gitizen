@@ -32,10 +32,10 @@ export { BACKGROUND_FETCH_MS, type SyncAction } from "./useSync";
 
 /**
  * What stopped on conflicts with a stash: adding to the branch's stash
- * ("stash"), popping it ("pop"), or bringing changes to another branch
- * ("bring", applied there through a stash).
+ * ("stash"), popping it ("pop"), applying one and keeping it ("apply"), or
+ * bringing changes to another branch ("bring", applied there through a stash).
  */
-export type StashConflictKind = "stash" | "pop" | "bring";
+export type StashConflictKind = "stash" | "pop" | "apply" | "bring";
 
 /**
  * How clicking a commit changes the selection: "only" selects just it,
@@ -180,13 +180,19 @@ export interface GitOperations {
    */
   popStash: (branch?: string, hash?: string) => Promise<boolean>;
   /**
+   * Applies stash `hash`, or only its changes to `paths`, to the current
+   * branch (whichever branch it was made on) and keeps it; false on failure
+   * or conflicts.
+   */
+  applyStash: (hash: string, paths?: string[]) => Promise<boolean>;
+  /**
    * Deletes `branch`'s stash `hash` (the current branch's newest when left
    * out) for good.
    */
   dropStash: (branch?: string, hash?: string) => Promise<boolean>;
   /**
    * The stash selected in the history (like a commit), or null: the
-   * sidebar then lists its files with Pop and Discard.
+   * sidebar then lists its files with Pop, Apply and Discard.
    */
   selectedStash: BranchStash | null;
   /**
@@ -204,8 +210,9 @@ export interface GitOperations {
   /** Shows a stash file's diff (or clears it); picking a changed file clears it again. */
   selectStashFile: (file: CommitFile | null) => void;
   /**
-   * Set when stashing ("stash") or popping ("pop") just stopped on
-   * conflicts, so the UI can warn before the user resolves them.
+   * Set when stashing, popping or applying a stash (or bringing changes
+   * along) just stopped on conflicts, so the UI can warn before the user
+   * resolves them.
    */
   stashConflict: StashConflictKind | null;
   dismissStashConflict: () => void;
@@ -625,6 +632,11 @@ export function useGitOperations({
     [runStash],
   );
 
+  const applyStash = useCallback(
+    (hash: string, paths?: string[]) => runStash("apply", () => gitizen.applyStash(hash, paths)),
+    [runStash],
+  );
+
   const dismissStashConflict = useCallback((): void => setStashConflict(null), []);
 
   const branchSwitch = useBranchSwitch({ status, runOperation, runStash });
@@ -810,6 +822,7 @@ export function useGitOperations({
     branchStash,
     headStashes,
     popStash,
+    applyStash,
     selectStashFile,
     selectStash,
     closeRepository: () => closeRepository(),

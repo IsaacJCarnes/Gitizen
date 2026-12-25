@@ -14,10 +14,15 @@ export const OPERATION_NAME: Record<Operation, string> = {
   squash: "squash merge",
   stash: "stash",
   stashPop: "stash pop",
+  stashApply: "stash apply",
 };
 
 /** Operations that finish without a commit, from the sidebar's finish button instead. */
-export const FINISHES_WITHOUT_COMMIT: ReadonlySet<Operation> = new Set(["stash", "stashPop"]);
+export const FINISHES_WITHOUT_COMMIT: ReadonlySet<Operation> = new Set([
+  "stash",
+  "stashPop",
+  "stashApply",
+]);
 
 /** Lines both sides agree on. */
 export interface CommonSegment {

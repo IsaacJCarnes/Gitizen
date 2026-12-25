@@ -41,6 +41,7 @@ export const gitizen: GitizenApi = {
   undoMerge: (hash) => invoke(Command.UndoMerge, { hash }),
   stashChanges: (message, paths, into) => invoke(Command.StashChanges, { message, paths, into }),
   popStash: (hash) => invoke(Command.PopStash, { hash }),
+  applyStash: (hash, paths) => invoke(Command.ApplyStash, { hash, paths }),
   dropStash: (branch, hash) => invoke(Command.DropStash, { branch, hash }),
   imageVersions: (path, oldPath, hash, stash) =>
     invoke(Command.ImageVersions, { path, oldPath, hash, stash }),

@@ -9,7 +9,7 @@ import { branchKey } from "../../utils/branchColors";
 import { pluralize, renamePaths, shortHash } from "../../utils/format";
 import ContextMenu, { type MenuEntry } from "../common/ContextMenu";
 import { useDiscardConfirmation } from "../common/DiscardConfirm";
-import { discardStashRequest, OPERATION_IN_PROGRESS, popLabel, stashItem } from "../Stash/stashMenu";
+import { applyTitle, discardStashRequest, OPERATION_IN_PROGRESS, popLabel, stashItem } from "../Stash/stashMenu";
 import CommitContextMenu from "./CommitContextMenu";
 import CommitGraphCell, { LANE_WIDTH } from "./CommitGraphCell";
 import RefBadge from "./RefBadge";
@@ -55,13 +55,13 @@ function findTrunk(commits: GitCommit[]): { hash: string; branch: string } | und
  * several commits show their changes together.
  * Right-clicking a commit opens its menu (undo, amend and so on);
  * right-clicking "Uncommitted changes" offers to stash or discard them all,
- * and right-clicking a stash offers to pop or discard it.
+ * and right-clicking a stash offers to pop, apply or discard it.
  *
  * Every stash is a node of its own, just above the commit it was made on,
  * in a lane of its own. That commit is in the history even when no branch
  * has it (undone or amended away, or a snapshot a tool made for the
  * stash), as a node of its own too. Clicking a stash shows it;
- * right-clicking pops or discards it.
+ * right-clicking pops, applies or discards it.
  *
  * Double-clicking a local branch's badge checks that branch out. Branch
  * badges keep their colour once the branch is merged (see `branchColors`).
@@ -79,6 +79,7 @@ export default function CommitHistory(): React.JSX.Element {
     selectedStash,
     selectStash,
     popStash,
+    applyStash,
     discardFiles,
     checkoutBranch,
     repo,
@@ -147,7 +148,7 @@ export default function CommitHistory(): React.JSX.Element {
 
   // Popping, dropping or discarding needs nothing else in progress.
   const busy = conflicts.operation !== null ? OPERATION_IN_PROGRESS : undefined;
-  /** Menu entries for `stash`: pop it (onto its own branch) or discard it. */
+  /** Menu entries for `stash`: pop it (onto its own branch), apply it (here, keeping it) or discard it. */
   const stashEntries = (stash: BranchStash): MenuEntry[] => {
     const pop = popLabel(stash, status?.branch);
     return [
@@ -156,6 +157,12 @@ export default function CommitHistory(): React.JSX.Element {
         disabled: Boolean(busy),
         title: busy ?? pop.title,
         onSelect: () => void popStash(stash.branch, stash.hash),
+      },
+      {
+        label: "Apply stash",
+        disabled: Boolean(busy),
+        title: busy ?? applyTitle(stash, status?.branch),
+        onSelect: () => void applyStash(stash.hash),
       },
       {
         label: "Discard stash…",
