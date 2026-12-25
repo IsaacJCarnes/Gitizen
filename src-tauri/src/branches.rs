@@ -170,18 +170,29 @@ fn delete_in(dir: &Path, name: &str, force: bool) -> Result<(), String> {
     run_git(dir, ["branch", if force { "-D" } else { "-d" }, name]).map(drop)
 }
 
-/// Merges `name` into the current branch (no fast-forward enabled currently)
+/// Merges `name` into the current branch, always with a merge commit, or
+/// with `fast_forward` by only moving the current branch up to `name`
+/// (refused when the current branch has commits `name` doesn't).
 /// Stopping on conflicts succeeds, leaving them to the conflict editor.
 #[tauri::command]
-pub async fn merge_branch(repo: Repo<'_>, name: String) -> Result<(), String> {
-    merge_in(&repo.require()?, &name)
+pub async fn merge_branch(repo: Repo<'_>, name: String, fast_forward: Option<bool>) -> Result<(), String> {
+    merge_in(&repo.require()?, &name, fast_forward.unwrap_or(false))
 }
 
 /// `merge_branch` in the repository at `dir`.
-fn merge_in(dir: &Path, name: &str) -> Result<(), String> {
+fn merge_in(dir: &Path, name: &str, fast_forward: bool) -> Result<(), String> {
     let name = require_branch(dir, name)?;
-    require_current_branch(dir, "merging")?;
-    unless_conflicted(dir, run_git(dir, ["merge", "--no-ff", "--no-edit", name]).map(drop))
+    let current = require_current_branch(dir, "merging")?;
+    if !fast_forward {
+        return unless_conflicted(dir, run_git(dir, ["merge", "--no-ff", "--no-edit", name]).map(drop));
+    }
+    let (_, behind) = ahead_behind(dir, name);
+    if behind > 0 {
+        return Err(format!(
+            "{current} has commits that {name} doesn't, so it can't be fast-forwarded. Merge with a merge commit instead."
+        ));
+    }
+    run_git(dir, ["merge", "--ff-only", name]).map(drop)
 }
 
 /// Replays the current branch's own commits on top of `name`. Needs a
@@ -365,7 +376,21 @@ mod tests {
     fn merges_rebases_and_squashes() {
         // Merge: a merge commit with both parents.
         let dir = diverged();
-        merge_in(&dir, "side").unwrap();
+        assert!(merge_in(&dir, "side", true).unwrap_err().contains("can't be fast-forwarded"));
+        merge_in(&dir, "side", false).unwrap();
+        assert_eq!(git(&dir, &["rev-list", "--parents", "-n", "1", "HEAD"]).split_whitespace().count(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // With nothing of its own, main can fast-forward to side (no new
+        // commit), while a normal merge still makes a merge commit.
+        let dir = diverged();
+        git(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+        let before = git(&dir, &["rev-parse", "HEAD"]).trim().to_string();
+        merge_in(&dir, "side", true).unwrap();
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), git(&dir, &["rev-parse", "side"]));
+        assert_eq!(current_branch(&dir).as_deref(), Some("main"));
+        git(&dir, &["reset", "-q", "--hard", &before]);
+        merge_in(&dir, "side", false).unwrap();
         assert_eq!(git(&dir, &["rev-list", "--parents", "-n", "1", "HEAD"]).split_whitespace().count(), 3);
         let _ = std::fs::remove_dir_all(&dir);
 

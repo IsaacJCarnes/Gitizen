@@ -338,8 +338,13 @@ export interface GitizenApi {
    * rejects if it has commits that aren't merged anywhere else.
    */
   deleteBranch(name: string, force: boolean): Promise<void>;
-  /** Merges `name` into the current branch; stopping on conflicts resolves (the conflict editor takes over). */
-  mergeBranch(name: string): Promise<void>;
+  /**
+   * Merges `name` into the current branch with a merge commit; stopping on
+   * conflicts resolves (the conflict editor takes over). With `fastForward`,
+   * only moves the current branch up to `name` instead, and rejects if the
+   * current branch has commits of its own.
+   */
+  mergeBranch(name: string, fastForward?: boolean): Promise<void>;
   /** Rebases the current branch onto `name` (needs a clean working tree); stopping on conflicts resolves. */
   rebaseOntoBranch(name: string): Promise<void>;
   /**

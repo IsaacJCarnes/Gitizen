@@ -237,8 +237,11 @@ export interface GitOperations {
   renameBranch: (name: string, newName: string) => Promise<boolean>;
   /** Deletes a local branch; `force` also deletes unmerged commits. */
   deleteBranch: (name: string, force: boolean) => Promise<boolean>;
-  /** Merges `name` into the current branch (conflicts open the conflict editor). */
-  mergeBranch: (name: string) => Promise<boolean>;
+  /**
+   * Merges `name` into the current branch with a merge commit (conflicts
+   * open the conflict editor), or by fast-forwarding when `fastForward`.
+   */
+  mergeBranch: (name: string, fastForward?: boolean) => Promise<boolean>;
   /** Rebases the current branch onto `name`. */
   rebaseOntoBranch: (name: string) => Promise<boolean>;
   /** Squashes `name`'s changes into one commit on the current branch. */
