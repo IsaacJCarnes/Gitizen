@@ -1,5 +1,5 @@
 // Windows is the only platform offered for now. The button links straight to the
-// v1.0.0 installer; this script moves it to a newer release's installer when one exists,
+// v1.1.0 installer; this script moves it to a newer release's installer when one exists,
 // and tells macOS and Linux visitors that their builds aren't out yet.
 (function () {
   var REPO = "IsaacJCarnes/Gitizen";
@@ -25,12 +25,12 @@
     .then(function (release) {
       var assets = release.assets || [];
       var exe = assets.filter(function (a) { return /x64-setup\.exe$/i.test(a.name); })[0];
-      if (!exe) return; // Keep the v1.0.0 link.
+      if (!exe) return; // Keep the v1.1.0 link.
       primary.href = exe.browser_download_url;
       if (release.tag_name) version.textContent = release.tag_name + " · 64-bit installer";
       if (release.html_url) notes.href = release.html_url;
     })
     .catch(function () {
-      // Offline or rate limited: the v1.0.0 link still works.
+      // Offline or rate limited: the v1.1.0 link still works.
     });
 })();
