@@ -45,7 +45,7 @@ Download the latest installer for your operating system from the [Releases page]
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **Windows** | `Gitizen_1.0.0_x64-setup.exe` | Windows 10/11 (64-bit), installs for the current user without admin rights |
+| **Windows** | `Gitizen_1.1.0_x64-setup.exe` | Windows 10/11 (64-bit), installs for the current user without admin rights |
 <!-- | **macOS** | `Gitizen_<version>_<arch>.dmg` | Apple Silicon (`aarch64`) or Intel (`x64`) | -->
 <!-- | **Linux** | `Gitizen_<version>_amd64.AppImage` / `.deb` | Ubuntu 22.04+ or equivalent | -->
 
