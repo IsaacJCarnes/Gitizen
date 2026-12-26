@@ -8,15 +8,19 @@ export const RESET_MODES: Record<ResetMode, { label: string; keeps: string }> = 
   hard: { label: "Hard", keeps: "their changes, and any uncommitted changes, are thrown away" },
 };
 
+/** The checked-out commit (HEAD), if it is among `commits`. */
+export function headCommit(commits: GitCommit[]): GitCommit | undefined {
+  return commits.find((commit) => commit.refs.some((ref) => ref.current));
+}
+
 /**
  * The commits from HEAD back along first parents to (not including)
  * `target`, newest first, or null if `target` isn't on that line.
  */
 export function commitsAfter(commits: GitCommit[], target: string): GitCommit[] | null {
   const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
-  const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
   const after: GitCommit[] = [];
-  for (let commit = head; commit; commit = byHash.get(commit.parents[0])) {
+  for (let commit = headCommit(commits); commit; commit = byHash.get(commit.parents[0])) {
     if (commit.hash === target) return after;
     after.push(commit);
   }
@@ -37,6 +41,39 @@ export function squashProblem(selected: GitCommit[], rewritable: string[], branc
     return "Select commits that are next to each other";
   }
   return undefined;
+}
+
+/**
+ * True if a remote branch has commit `hash`, at its tip or further back.
+ * `commits` lists children before parents, so every commit that could lead
+ * to it comes before it.
+ */
+export function isOnRemote(commits: GitCommit[], hash: string): boolean {
+  const remote = new Set<string>();
+  for (const commit of commits) {
+    if (commit.refs.some((ref) => ref.type === "remote")) remote.add(commit.hash);
+    if (commit.hash === hash) return remote.has(hash);
+    if (remote.has(commit.hash)) commit.parents.forEach((parent) => remote.add(parent));
+  }
+  return false;
+}
+
+/**
+ * True if undoing `merge`, a branch's tip, leaves some commits it merged on
+ * no other branch, remote branch or tag (the merged branch was deleted, say).
+ */
+export function undoLosesMerged(commits: GitCommit[], merge: GitCommit): boolean {
+  // Everything reached from the refs once the merge's branch is back at its
+  // first parent; refs on the merge other than branches still hold it.
+  const reached = new Set<string>([merge.parents[0]]);
+  for (const commit of commits) {
+    const branches = commit.refs.filter((ref) => ref.type === "branch");
+    const held =
+      commit.hash === merge.hash ? commit.refs.length > branches.length || branches.length > 1 : commit.refs.length > 0;
+    if (held) reached.add(commit.hash);
+    if (reached.has(commit.hash)) commit.parents.forEach((parent) => reached.add(parent));
+  }
+  return merge.parents.some((parent) => !reached.has(parent));
 }
 
 /** Why the current branch can't be reset to a commit, given `commitsAfter` for it, or undefined if it can. */

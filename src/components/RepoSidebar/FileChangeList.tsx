@@ -73,8 +73,8 @@ function stageState(entry: ChangedPath, pending: ReadonlyMap<string, boolean>): 
  * and conflicted files show a "!" with a Mark resolved button instead of a
  * checkbox; clicking one opens it in the conflict editor.
  *
- * Right-clicking a file opens its menu, to discard its changes or add it
- * to the branch's stash; right-clicking the header stashes every change.
+ * Right-clicking a file opens its menu, to discard its changes or stash
+ * it; right-clicking the header stashes every change.
  */
 export default function FileChangeList(): React.JSX.Element {
   const git = useGitOperationsContext();

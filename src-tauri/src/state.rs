@@ -15,6 +15,7 @@
 use ts_rs::TS;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -112,10 +113,13 @@ pub async fn repository_state(repo: Repo<'_>) -> Result<RepositoryState, String>
 /// `repository_state` for the repository at `dir`: `git status` on this
 /// thread while the history, branches, stashes and remotes load on others.
 pub(crate) fn state_in(dir: &Path) -> Result<RepositoryState, String> {
-    std::thread::scope(|scope| {
-        let commits = scope.spawn(|| log_in(dir));
+    // Loaded once by whichever thread asks first; the other waits for it.
+    let loaded = OnceLock::new();
+    let history = || loaded.get_or_init(|| log_in(dir));
+    let mut state = std::thread::scope(|scope| {
+        scope.spawn(history);
         let branches = scope.spawn(|| branches_in(dir));
-        let stashes = scope.spawn(|| stashes_in(dir));
+        let stashes = scope.spawn(|| stashes_in(dir, || history().as_deref().unwrap_or_default()));
         let remotes = scope.spawn(|| remotes_in(dir));
 
         // Status first on this thread; the working state and the
@@ -125,15 +129,17 @@ pub(crate) fn state_in(dir: &Path) -> Result<RepositoryState, String> {
         let rewritable = rewritable_on(dir, working.status.branch.as_deref(), !head_is_unborn(&output))?;
 
         let joined = |name: &str| format!("Loading the {name} failed");
-        Ok(RepositoryState {
-            commits: commits.join().map_err(|_| joined("history"))??,
+        Ok::<_, String>(RepositoryState {
+            commits: Vec::new(), // moved in below, once no thread reads them
             branches: branches.join().map_err(|_| joined("branches"))??,
             stashes: stashes.join().map_err(|_| joined("stashes"))??,
             remotes: remotes.join().map_err(|_| joined("remotes"))?,
             working,
             rewritable,
         })
-    })
+    })?;
+    state.commits = loaded.into_inner().ok_or("Loading the history failed")??;
+    Ok(state)
 }
 
 /// Every branch, remote and tag (stashes excluded), newest first with
@@ -182,5 +188,37 @@ mod tests {
         assert_eq!((side.current, side.ahead, side.behind), (false, 0, 1));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// How long opening a repository takes until there is something to show:
+    /// opening it, then the first full refresh, then a second one. Each round
+    /// uses a new repository, since what is learnt about one is remembered. Set
+    /// GITIZEN_REPO to a folder to time that one instead (it is only read). Run
+    /// with `cargo test --release time_an_open -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_an_open() {
+        let time = |dir: &Path| {
+            let start = std::time::Instant::now();
+            crate::git::repository::OpenRepository::default().open(dir.to_path_buf()).unwrap();
+            let opened = start.elapsed();
+            let stashes = state_in(dir).unwrap().stashes.len();
+            let shown = start.elapsed();
+            state_in(dir).unwrap();
+            println!("{stashes} stashes: opened {opened:?}, shown {shown:?}, next refresh {:?}", start.elapsed() - shown);
+        };
+        if let Some(dir) = std::env::var_os("GITIZEN_REPO") {
+            return time(Path::new(&dir));
+        }
+        for stashes in [0, 0, 0, 1, 1, 1, 6, 6, 6] {
+            let dir = new_repo("open-time");
+            commit_file(&dir, "a.txt", "a\n");
+            for number in 0..stashes {
+                std::fs::write(dir.join("a.txt"), format!("{number} {dir:?}\n")).unwrap();
+                git(&dir, &["stash", "push", "-q", "-m", "timed"]);
+            }
+            time(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

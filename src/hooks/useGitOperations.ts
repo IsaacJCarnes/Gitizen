@@ -13,10 +13,12 @@ import type {
   ResetMode,
   Resolution,
   StashOutcome,
+  StashTarget,
   WorkingState,
 } from "../../shared/gitTypes";
 import { gitizen } from "../api/gitizen";
 import { toAppError, type AppError } from "../utils/errors";
+import { headCommit } from "../utils/history";
 import { attempt, loadOrReset } from "../utils/load";
 import { useAutoRefresh, type RefreshTimes } from "./useAutoRefresh";
 import { useBranchSwitch } from "./useBranchSwitch";
@@ -31,10 +33,10 @@ export { BACKGROUND_FETCH_MS, type SyncAction } from "./useSync";
 
 /**
  * What stopped on conflicts with a stash: adding to the branch's stash
- * ("stash"), popping it ("pop"), or bringing changes to another branch
- * ("bring", applied there through a stash).
+ * ("stash"), popping it ("pop"), applying one and keeping it ("apply"), or
+ * bringing changes to another branch ("bring", applied there through a stash).
  */
-export type StashConflictKind = "stash" | "pop" | "bring";
+export type StashConflictKind = "stash" | "pop" | "apply" | "bring";
 
 /**
  * How clicking a commit changes the selection: "only" selects just it,
@@ -150,32 +152,55 @@ export interface GitOperations {
   markPushedCommitRewritten: () => void;
   /**
    * Undoes `commit`, keeping its changes staged, and puts its message back
-   * in the commit form (unless the form already has a summary). `commit` is
-   * the tip of the current branch, or of `branch`, which is checked out first.
+   * in the commit form (unless the form already has a summary). A merge that
+   * is only local is undone by moving the branch back to before it, keeping
+   * nothing. `commit` is the tip of the current branch, or of `branch`, which
+   * is checked out first.
    */
   undoLastCommit: (commit: GitCommit, branch?: string) => Promise<void>;
   /**
-   * Stashes `paths` (all changes when left out) into the current branch's
-   * stash. Resolves to true once stashed; false on failure, or when adding
-   * to the stash stopped on conflicts (see `stashConflict`).
+   * Stashes `paths` (all changes when left out) `into` a new stash or one
+   * the current branch has (its newest when left out, or a new one when it
+   * has none). Resolves to true once stashed; false on failure, or when
+   * adding to a stash stopped on conflicts (see `stashConflict`).
    */
-  stashChanges: (message: string, paths?: string[]) => Promise<boolean>;
-  /** Every branch's stash (one per branch), the current branch's first. */
-  stashes: BranchStash[];
-  /** The current branch's stash, or null. */
-  branchStash: BranchStash | null;
+  stashChanges: (message: string, paths?: string[], into?: StashTarget) => Promise<boolean>;
   /**
-   * Applies and drops `branch`'s stash (the current branch's when left
-   * out), switching to that branch first; false on failure or conflicts.
+   * Every stash made on a branch (a branch may have several), newest first
+   * within each branch, the current branch's first.
    */
-  popStash: (branch?: string) => Promise<boolean>;
-  /** Deletes `branch`'s stash (the current branch's when left out) for good. */
-  dropStash: (branch?: string) => Promise<boolean>;
+  stashes: BranchStash[];
+  /** The current branch's newest stash (the one leaving changes adds to), or null. */
+  branchStash: BranchStash | null;
+  /** The current branch's stashes made on the checked-out commit, newest first: the ones stashing offers to add to. */
+  headStashes: BranchStash[];
+  /**
+   * Applies and drops `branch`'s stash `hash` (the current branch's newest
+   * when left out), switching to that branch first; false on failure or
+   * conflicts.
+   */
+  popStash: (branch?: string, hash?: string) => Promise<boolean>;
+  /**
+   * Applies stash `hash`, or only its changes to `paths`, to the current
+   * branch (whichever branch it was made on) and keeps it; false on failure
+   * or conflicts.
+   */
+  applyStash: (hash: string, paths?: string[]) => Promise<boolean>;
+  /**
+   * Deletes `branch`'s stash `hash` (the current branch's newest when left
+   * out) for good.
+   */
+  dropStash: (branch?: string, hash?: string) => Promise<boolean>;
   /**
    * The stash selected in the history (like a commit), or null: the
-   * sidebar then lists its files with Pop and Discard.
+   * sidebar then lists its files with Pop, Apply and Discard.
    */
   selectedStash: BranchStash | null;
+  /**
+   * Every stash of the selected stash's branch, oldest (first made) first,
+   * for stepping through them with `selectStash`.
+   */
+  selectedBranchStashes: BranchStash[];
   /** Selects a stash, leaving any selected commit. `selectCommit` leaves it. */
   selectStash: (stash: BranchStash) => void;
   /** Closes the repository and goes back to the start screen. */
@@ -186,17 +211,19 @@ export interface GitOperations {
   /** Shows a stash file's diff (or clears it); picking a changed file clears it again. */
   selectStashFile: (file: CommitFile | null) => void;
   /**
-   * Set when stashing ("stash") or popping ("pop") just stopped on
-   * conflicts, so the UI can warn before the user resolves them.
+   * Set when stashing, popping or applying a stash (or bringing changes
+   * along) just stopped on conflicts, so the UI can warn before the user
+   * resolves them.
    */
   stashConflict: StashConflictKind | null;
   dismissStashConflict: () => void;
   /**
    * Switches to `branch`. With uncommitted changes, first asks (through
    * `pendingSwitch`) whether to leave them on the current branch or bring
-   * them along, and resolves once that is answered and done.
+   * them along, and resolves once that is answered and done. `remoteBranch`
+   * ("origin/x") makes `branch` first when it doesn't exist, tracking it.
    */
-  checkoutBranch: (branch: string) => Promise<boolean>;
+  checkoutBranch: (branch: string, remoteBranch?: string) => Promise<boolean>;
   /** The branch waiting to be switched to until the user says what to do with the changes. */
   pendingSwitch: string | null;
   /** Answers `pendingSwitch`: leave or bring the changes, or null to stay put. */
@@ -225,8 +252,11 @@ export interface GitOperations {
   renameBranch: (name: string, newName: string) => Promise<boolean>;
   /** Deletes a local branch; `force` also deletes unmerged commits. */
   deleteBranch: (name: string, force: boolean) => Promise<boolean>;
-  /** Merges `name` into the current branch (conflicts open the conflict editor). */
-  mergeBranch: (name: string) => Promise<boolean>;
+  /**
+   * Merges `name` into the current branch with a merge commit (conflicts
+   * open the conflict editor), or by fast-forwarding when `fastForward`.
+   */
+  mergeBranch: (name: string, fastForward?: boolean) => Promise<boolean>;
   /** Rebases the current branch onto `name`. */
   rebaseOntoBranch: (name: string) => Promise<boolean>;
   /** Squashes `name`'s changes into one commit on the current branch. */
@@ -413,7 +443,8 @@ export function useGitOperations({
       if (number < shownFull.current) return;
       shownFull.current = number;
       setRewritable(next.rewritable);
-      // The current branch's stash first, so it sits next to the commits.
+      // The current branch's stashes first, so they sit next to the commits
+      // (the sort keeps each branch's newest first).
       setStashes(
         [...next.stashes].sort(
           (a, b) => Number(b.branch === next.status.branch) - Number(a.branch === next.status.branch),
@@ -495,14 +526,10 @@ export function useGitOperations({
   });
   prepareMessageRef.current = fillPreparedMessage;
 
-  /**
-   * Shows `directory` (already opened by the backend), clears the previous
-   * repository's selections and reports it as opened. The index is left as
-   * it is, so the checkboxes show what is really staged.
-   */
-  const showRepository = useCallback(
-    async (directory: string): Promise<void> => {
-      // Refreshes still running may answer for the previous repository.
+  /** Makes `directory` the repository shown (null: none), forgetting the previous one's selections. */
+  const switchTo = useCallback(
+    (directory: string | null): void => {
+      // Refreshes still running answer for the previous repository: drop them.
       shownFull.current = shownWorking.current = ++refreshCount.current;
       resetForm(directory);
       setRepo(directory);
@@ -512,19 +539,29 @@ export function useGitOperations({
       setSelectedFile(null);
       setFileDiff(NO_DIFF);
       selectCommit(null);
+    },
+    [selectCommit, resetForm, resetSync],
+  );
+
+  /**
+   * Shows `directory` (already opened by the backend) and reports it as
+   * opened. The index is left as it is, so the checkboxes show what is
+   * really staged.
+   */
+  const showRepository = useCallback(
+    async (directory: string): Promise<void> => {
+      switchTo(directory);
       onRepositoryOpened?.(directory);
       // From now on, changes made anywhere (an editor, a terminal) refresh by themselves.
       gitizen.watchRepository().catch(console.error);
       await refresh();
     },
-    [refresh, selectCommit, resetForm, onRepositoryOpened, resetSync],
+    [refresh, switchTo, onRepositoryOpened],
   );
 
   const closeRepository = useCallback(
     async (reason?: string): Promise<void> => {
-      // Refreshes still running answer for the closed repository: drop them.
-      shownFull.current = shownWorking.current = ++refreshCount.current;
-      setRepo(null);
+      switchTo(null);
       setStatus(null);
       statusRef.current = null;
       setCommits([]);
@@ -533,18 +570,11 @@ export function useGitOperations({
       setStamps({});
       setStashes([]);
       setConflicts(NO_CONFLICTS);
-      lastOperation.current = null;
-      resetSync();
-      setStashConflict(null);
-      setSelectedFile(null);
-      setFileDiff(NO_DIFF);
       setSelectedConflict(null);
-      selectCommit(null);
-      resetForm(null);
       await gitizen.closeRepo().catch(() => undefined);
       if (reason) setError({ kind: "failed", message: reason });
     },
-    [selectCommit, resetForm, resetSync],
+    [switchTo],
   );
   closeRef.current = (reason) => void closeRepository(reason);
 
@@ -598,8 +628,13 @@ export function useGitOperations({
   );
 
   const stashChanges = useCallback(
-    (message: string, paths?: string[]) =>
-      runStash("stash", () => gitizen.stashChanges(message, paths)),
+    (message: string, paths?: string[], into?: StashTarget) =>
+      runStash("stash", () => gitizen.stashChanges(message, paths, into)),
+    [runStash],
+  );
+
+  const applyStash = useCallback(
+    (hash: string, paths?: string[]) => runStash("apply", () => gitizen.applyStash(hash, paths)),
     [runStash],
   );
 
@@ -680,7 +715,7 @@ export function useGitOperations({
   // ticked). Reloaded only when a refresh finds the file, the index or HEAD
   // changed, which is all the diff depends on.
   const selectedPath = selectedFile?.path ?? null;
-  const headHash = commits.find((commit) => commit.refs.some((ref) => ref.current))?.hash;
+  const headHash = headCommit(commits)?.hash;
   const diffStamp = selectedPath === null ? "" : `${headHash}|${stamps[selectedPath]}`;
   const { queued, diffLoaded, reloadToken } = staging;
   useEffect(() => {
@@ -729,12 +764,12 @@ export function useGitOperations({
   }, [selectedFile, setSelectedStashFile]);
 
   const popStash = useCallback(
-    async (branch?: string): Promise<boolean> => {
+    async (branch?: string, hash?: string): Promise<boolean> => {
       // Another branch's stash pops onto that branch, so switch to it first.
       if (branch && branch !== statusRef.current?.branch) {
         if (!(await checkoutBranch(branch))) return false;
       }
-      return runStash("pop", gitizen.popStash);
+      return runStash("pop", () => gitizen.popStash(hash));
     },
     [checkoutBranch, runStash],
   );
@@ -743,11 +778,15 @@ export function useGitOperations({
     () => stashes.find((stash) => stash.branch === status?.branch) ?? null,
     [stashes, status?.branch],
   );
+  const headStashes = useMemo(
+    () => stashes.filter((stash) => stash.branch === status?.branch && stash.base === headHash),
+    [stashes, status?.branch, headHash],
+  );
   const selectStash = useCallback(
     (stash: BranchStash): void => {
       // Selecting "Uncommitted changes" leaves any stash first.
       selectCommit(null);
-      selectStashOf(stash.branch);
+      selectStashOf(stash.branch, stash.hash);
     },
     [selectCommit, selectStashOf],
   );
@@ -782,7 +821,9 @@ export function useGitOperations({
     stashChanges,
     stashes,
     branchStash,
+    headStashes,
     popStash,
+    applyStash,
     selectStashFile,
     selectStash,
     closeRepository: () => closeRepository(),

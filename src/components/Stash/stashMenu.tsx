@@ -11,7 +11,14 @@ export const OPERATION_IN_PROGRESS = "Finish or abort the operation in progress 
 export const POP_TITLE =
   "Bring the stashed changes back to the working directory and remove the stash";
 
-/** What `confirmDiscard` needs to drop a branch's stash. */
+/** What Apply stash does, for its button and menu item. */
+export function applyTitle(stash: BranchStash, currentBranch: string | null | undefined): string {
+  return stash.branch === currentBranch
+    ? "Bring the stashed changes back to the working directory and keep the stash"
+    : `Bring the changes stashed on ${stash.branch} to ${currentBranch ?? "the working directory"} and keep the stash`;
+}
+
+/** What `confirmDiscard` needs to drop one of a branch's stashes. */
 export function discardStashRequest(
   { dropStash }: Pick<GitOperations, "dropStash">,
   stash: BranchStash,
@@ -20,11 +27,12 @@ export function discardStashRequest(
     title: "Discard the stash?",
     what: (
       <>
-        The stash on <code>{stash.branch}</code> ({pluralize(stash.files.length, "file")})
+        The stash <q>{stash.message}</q> on <code>{stash.branch}</code> (
+        {pluralize(stash.files.length, "file")})
       </>
     ),
     confirmLabel: "Discard stash",
-    run: () => void dropStash(stash.branch),
+    run: () => void dropStash(stash.branch, stash.hash),
   };
 }
 
@@ -41,32 +49,49 @@ export function popLabel(stash: BranchStash, currentBranch: string | null | unde
       };
 }
 
+/** How much of a stash's message its menu item shows. */
+const MAX_MESSAGE = 40;
+
 /**
  * A menu item that stashes `paths` (every change when empty) on the
- * current branch, e.g. "Stash file". A branch keeps one stash, so when it
- * has one already the item adds to it instead ("Add file to stash").
+ * current branch, e.g. "Stash file". When the checked-out commit already
+ * has stashes of the branch, it opens a submenu to make a new stash or add
+ * to any one of them.
  */
 export function stashItem(
   {
-    branchStash,
+    headStashes,
     status,
     conflicts,
     stashChanges,
-  }: Pick<GitOperations, "branchStash" | "status" | "conflicts" | "stashChanges">,
+  }: Pick<GitOperations, "headStashes" | "status" | "conflicts" | "stashChanges">,
   paths: string[],
   what: string,
 ): MenuItem {
   let blocked: string | undefined;
   if (conflicts.operation !== null) blocked = OPERATION_IN_PROGRESS;
   else if (status?.branch === null) blocked = "Check out a branch to stash changes on it";
+  const label = `Stash ${what}`;
+  const asNew = {
+    title: `Set aside in a stash of its own on ${status?.branch}, to bring back later`,
+    blocked,
+    onSelect: () => void stashChanges("", paths, { kind: "new" }),
+  };
+  if (headStashes.length === 0) return { label, ...asNew };
   return {
-    label: branchStash ? `Add ${what} to stash` : `Stash ${what}`,
-    disabled: Boolean(blocked),
-    title:
-      blocked ??
-      (branchStash
-        ? `Add to the stash on ${status?.branch}, which then holds both`
-        : `Set aside in a stash on ${status?.branch}, to bring back later`),
-    onSelect: () => void stashChanges("", paths),
+    label,
+    blocked,
+    submenu: [
+      { label: "New stash", ...asNew },
+      "separator",
+      ...headStashes.map(({ hash, index, message, files }): MenuItem => {
+        const short = message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1)}…` : message;
+        return {
+          label: `Add to stash@{${index}}: ${short}`,
+          title: `${message}\n${files.map((file) => file.path).join("\n")}`,
+          onSelect: () => void stashChanges("", paths, { kind: "existing", hash }),
+        };
+      }),
+    ],
   };
 }

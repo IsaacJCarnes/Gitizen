@@ -21,6 +21,7 @@ import type {
   SavedCommandKind,
   ImageVersions,
   StashOutcome,
+  StashTarget,
 } from "./gitTypes";
 import type { GeneratedCommitMessage } from "./generated/GeneratedCommitMessage";
 
@@ -47,6 +48,7 @@ export const Command = {
   CloseRepository: "close_repository",
   RepositoryExists: "repository_exists",
   PopStash: "pop_stash",
+  ApplyStash: "apply_stash",
   DropStash: "drop_stash",
   StashDiff: "stash_diff",
   Checkout: "checkout",
@@ -85,6 +87,7 @@ export const Command = {
   RenameBranch: "rename_branch",
   DeleteBranch: "delete_branch",
   MergeBranch: "merge_branch",
+  UndoMerge: "undo_merge",
   RebaseOntoBranch: "rebase_onto_branch",
   SquashMergeBranch: "squash_merge_branch",
   ResolveConflict: "resolve_conflict",
@@ -192,8 +195,7 @@ export interface GitizenApi {
   discardLines(path: string, diff: string, lines: number[]): Promise<void>;
   /** True when `path` is a text file in the working directory small enough to edit. */
   canEditFile(path: string): Promise<boolean>;
-  /** The working-tree file's text with "
-" line endings; rejects for binary, missing or huge files. */
+  /** The working-tree file's text with "\n" line endings; rejects for binary, missing or huge files. */
   workingFile(path: string): Promise<string>;
   /** Overwrites the working-tree file with `text` (keeping its line endings), without staging it. */
   saveWorkingFile(path: string, text: string): Promise<void>;
@@ -202,23 +204,39 @@ export interface GitizenApi {
    * its changes plus what is staged now, under `message`.
    */
   commit(message: string, amend?: boolean): Promise<void>;
-  /** Undoes the last commit, keeping its changes staged. Rejects for merge commits. */
+  /** Undoes the last commit, keeping its changes staged. Rejects for merge commits (see `undoMerge`). */
   undoLastCommit(): Promise<void>;
   /**
+   * Undoes merge commit `hash`, the current branch's last commit, moving the
+   * branch back to before the merge. Rejects once a remote branch has it, or
+   * when uncommitted changes touch the files it changed (others are kept).
+   */
+  undoMerge(hash: string): Promise<void>;
+  /**
    * Stashes `paths` (every change when left out), untracked files too, on
-   * the current branch. A branch keeps one stash: when it has one already,
-   * the changes are added to it, which may stop on conflicts between the two
+   * the current branch: `into` a new stash or one it has (its newest when
+   * left out). Adding to a stash may stop on conflicts between the two
    * ("conflicts") for the conflict editor, to finish with
    * `continueOperation` or undo with `abortOperation`.
    */
-  stashChanges(message: string, paths?: string[]): Promise<StashOutcome>;
+  stashChanges(message: string, paths?: string[], into?: StashTarget): Promise<StashOutcome>;
   /**
-   * Applies the current branch's stash and drops it (needs nothing staged).
-   * Stops on conflicts with the branch like `stashChanges`.
+   * Applies one of the current branch's stashes (`hash`, or its newest when
+   * left out) and drops it (needs nothing staged). Stops on conflicts with
+   * the branch like `stashChanges`.
    */
-  popStash(): Promise<StashOutcome>;
-  /** Deletes `branch`'s stash (the current branch's when left out) for good. */
-  dropStash(branch?: string): Promise<void>;
+  popStash(hash?: string): Promise<StashOutcome>;
+  /**
+   * Applies stash `hash` (any branch's) to the current branch and keeps it,
+   * or only its changes to `paths` (both paths of a rename). Needs nothing
+   * staged and stops on conflicts, like `popStash`.
+   */
+  applyStash(hash: string, paths?: string[]): Promise<StashOutcome>;
+  /**
+   * Deletes `branch`'s (the current branch's when left out) stash `hash`
+   * (its newest when left out) for good.
+   */
+  dropStash(branch?: string, hash?: string): Promise<void>;
   /**
    * Both versions of image `path`: the working tree's against HEAD without
    * `hash`, commit `hash`'s against its first parent, or with `stash`, stash
@@ -307,9 +325,11 @@ export interface GitizenApi {
    * Switches to local branch `name`, first leaving any uncommitted changes
    * on the current branch (stashed, which may stop on conflicts with its
    * stash like `stashChanges`, without switching) or bringing them along
-   * (rejects, changing nothing, when `name` changes the same files).
+   * (through a stash when `name` changes the same files, which may stop on
+   * conflicts there). With `remoteBranch` ("origin/x"), a `name` that
+   * doesn't exist yet is made first, tracking it.
    */
-  switchBranch(name: string, changes: ChangesOnSwitch): Promise<StashOutcome>;
+  switchBranch(name: string, changes: ChangesOnSwitch, remoteBranch?: string): Promise<StashOutcome>;
   /**
    * Adds a commit to the current branch that undoes `hash` (a merge against
    * its first parent). Needs a clean working tree; conflicts stop it for the
@@ -334,8 +354,13 @@ export interface GitizenApi {
    * rejects if it has commits that aren't merged anywhere else.
    */
   deleteBranch(name: string, force: boolean): Promise<void>;
-  /** Merges `name` into the current branch; stopping on conflicts resolves (the conflict editor takes over). */
-  mergeBranch(name: string): Promise<void>;
+  /**
+   * Merges `name` into the current branch with a merge commit; stopping on
+   * conflicts resolves (the conflict editor takes over). With `fastForward`,
+   * only moves the current branch up to `name` instead, and rejects if the
+   * current branch has commits of its own.
+   */
+  mergeBranch(name: string, fastForward?: boolean): Promise<void>;
   /** Rebases the current branch onto `name` (needs a clean working tree); stopping on conflicts resolves. */
   rebaseOntoBranch(name: string): Promise<void>;
   /**

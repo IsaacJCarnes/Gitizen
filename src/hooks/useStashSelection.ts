@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BranchStash, CommitFile } from "../../shared/gitTypes";
 import { gitizen } from "../api/gitizen";
 import { loadOrReset } from "../utils/load";
+import { stashesByBranch } from "../utils/stashes";
 
 interface StashSelectionOptions {
-  /** Every branch's stash, from the last refresh. */
+  /** Every stash, from the last refresh (newest first). */
   stashes: BranchStash[];
   hideWhitespace: boolean;
   reportError: (caught: unknown) => void;
@@ -13,8 +14,16 @@ interface StashSelectionOptions {
 interface StashSelection {
   /** The stash selected in the history, or null. */
   selectedStash: BranchStash | null;
-  /** Selects `branch`'s stash; call `selectCommit(null)` first, which leaves any other. */
-  selectStashOf: (branch: string) => void;
+  /**
+   * Every stash of the selected stash's branch, oldest (first made) first,
+   * to step through them; empty while no stash is selected.
+   */
+  selectedBranchStashes: BranchStash[];
+  /**
+   * Selects `branch`'s stash `hash`, or its oldest when left out; call
+   * `selectCommit(null)` first, which leaves any other.
+   */
+  selectStashOf: (branch: string, hash?: string) => void;
   /** Deselects the stash (a commit or "Uncommitted changes" was picked). Stable. */
   leaveStash: () => void;
   /** File of the selected stash picked in the sidebar, and its diff. */
@@ -29,25 +38,38 @@ interface StashSelection {
  * `useCommitSelection` is for commits.
  */
 export function useStashSelection({ stashes, hideWhitespace, reportError }: StashSelectionOptions): StashSelection {
-  // The branch whose stash is selected, so a refresh keeps it selected.
-  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
+  // The branch whose stash is selected and which of its stashes (null for
+  // its oldest), so a refresh keeps it selected.
+  const [selected, setSelected] = useState<{ branch: string; hash: string | null } | null>(null);
   const [selectedStashFile, setSelectedStashFile] = useState<CommitFile | null>(null);
   const [stashDiff, setStashDiff] = useState("");
 
   const leaveStash = useCallback((): void => {
-    setSelectedBranch(null);
+    setSelected(null);
     setSelectedStashFile(null);
   }, []);
 
+  const selectStashOf = useCallback((branch: string, hash?: string): void => {
+    setSelected({ branch, hash: hash ?? null });
+  }, []);
+
+  const selectedBranchStashes = useMemo(
+    () => (selected ? (stashesByBranch(stashes).get(selected.branch) ?? []) : []),
+    [stashes, selected],
+  );
+
+  // The picked stash, else (none picked, or it was popped or discarded)
+  // the branch's oldest.
   const selectedStash = useMemo(
-    () => stashes.find((stash) => stash.branch === selectedBranch) ?? null,
-    [stashes, selectedBranch],
+    () =>
+      selectedBranchStashes.find((stash) => stash.hash === selected?.hash) ?? selectedBranchStashes[0] ?? null,
+    [selectedBranchStashes, selected?.hash],
   );
 
   // Keep the stash file picked while the stash still has it, and the stash
-  // selected while it exists.
+  // selected while its branch has one.
   useEffect(() => {
-    if (!selectedStash) setSelectedBranch(null);
+    if (!selectedStash) setSelected(null);
     setSelectedStashFile((current) =>
       current && selectedStash?.files.find((file) => file.path === current.path) ? current : null,
     );
@@ -69,7 +91,8 @@ export function useStashSelection({ stashes, hideWhitespace, reportError }: Stas
 
   return {
     selectedStash,
-    selectStashOf: setSelectedBranch,
+    selectedBranchStashes,
+    selectStashOf,
     leaveStash,
     selectedStashFile,
     setSelectedStashFile,

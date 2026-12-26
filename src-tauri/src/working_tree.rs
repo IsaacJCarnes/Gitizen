@@ -419,7 +419,8 @@ fn commit_in(dir: &Path, message: &str, amend: bool) -> Result<(), String> {
 
 /// Undoes the last commit on the current branch, keeping its changes staged
 /// so they can be edited and committed again. Merge commits are refused,
-/// since undoing one would silently drop the merged branch.
+/// since keeping a merge's changes staged would silently drop the merged
+/// branch; `branches::undo_merge` undoes those.
 #[tauri::command]
 pub async fn undo_last_commit(repo: Repo<'_>) -> Result<(), String> {
     undo_last_commit_in(&repo.require()?)

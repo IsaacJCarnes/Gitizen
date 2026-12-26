@@ -70,7 +70,7 @@ fn create_tag_in(dir: &Path, name: &str, hash: &str, message: &str) -> Result<()
 /// to that branch first when it isn't the current one (and staying there,
 /// as GitHub Desktop does). Switching needs a clean working tree, so local
 /// changes can't get mixed into the other branch. Stopping on conflicts
-/// succeeds, leaving them to the conflict popup.
+/// succeeds, leaving them to the conflict editor.
 #[tauri::command]
 pub async fn cherry_pick(repo: Repo<'_>, hash: String, branch: String) -> Result<(), String> {
     cherry_pick_in(&repo.require()?, &hash, &branch)

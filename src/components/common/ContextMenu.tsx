@@ -7,7 +7,9 @@ export interface MenuItem {
   /** Called when chosen; leave out for an item that only opens `submenu`. */
   onSelect?: () => void;
   disabled?: boolean;
-  /** Tooltip, e.g. why the item is disabled. */
+  /** Why the item can't be used now: disables it and takes the tooltip's place. */
+  blocked?: string;
+  /** Tooltip. */
   title?: string;
   /** Entries shown beside the item when it is hovered or clicked. */
   submenu?: MenuEntry[];
@@ -90,19 +92,20 @@ function MenuEntries({ entries, onClose }: { entries: MenuEntry[]; onClose: () =
     <>
       {entries.map((entry, index) => {
         if (entry === "separator") return <hr key={`separator-${index}`} />;
-        const { submenu } = entry;
+        const { submenu, blocked } = entry;
+        const disabled = entry.disabled || blocked !== undefined;
         return (
           <div
             key={`${entry.label}-${index}`}
             className="context-menu-item"
-            onPointerEnter={() => setOpen(submenu ? index : null)}
+            onPointerEnter={() => setOpen(submenu && !disabled ? index : null)}
           >
             <button
               role="menuitem"
               aria-haspopup={submenu ? "menu" : undefined}
               aria-expanded={submenu ? open === index : undefined}
-              disabled={entry.disabled}
-              title={entry.title}
+              disabled={disabled}
+              title={blocked ?? entry.title}
               onKeyDown={(event) => {
                 if (submenu && event.key === "ArrowRight") setOpen(index);
                 if (event.key === "ArrowLeft") setOpen(null);

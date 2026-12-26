@@ -7,14 +7,13 @@
 
 use std::collections::HashSet;
 
-/// Line ranges from a hunk header "@@ -a,b +c,d @@" (a missing length is 1).
+/// Line ranges from a hunk header "@@ -a,b +c,d @@" (a missing length is 1;
+/// `d` isn't needed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HunkHeader {
     old_start: usize,
     old_len: usize,
     new_start: usize,
-    #[allow(dead_code)]
-    new_len: usize,
 }
 
 /// "12,3" -> (12, 3); a bare "12" means one line.
@@ -31,8 +30,8 @@ fn parse_hunk_header(line: &str) -> Option<HunkHeader> {
     let (old, rest) = rest.split_once(" +")?;
     let (new, _) = rest.split_once(" @@")?;
     let (old_start, old_len) = parse_range(old)?;
-    let (new_start, new_len) = parse_range(new)?;
-    Some(HunkHeader { old_start, old_len, new_start, new_len })
+    let (new_start, _) = parse_range(new)?;
+    Some(HunkHeader { old_start, old_len, new_start })
 }
 
 /// What a line of a diff body stands for, by its old or new line number.
@@ -393,9 +392,9 @@ mod tests {
     #[test]
     fn parses_hunk_headers() {
         let header = parse_hunk_header("@@ -1,3 +1,4 @@ fn x").unwrap();
-        assert_eq!(header, HunkHeader { old_start: 1, old_len: 3, new_start: 1, new_len: 4 });
+        assert_eq!(header, HunkHeader { old_start: 1, old_len: 3, new_start: 1 });
         let short = parse_hunk_header("@@ -0,0 +1 @@").unwrap();
-        assert_eq!((short.old_len, short.new_start, short.new_len), (0, 1, 1));
+        assert_eq!((short.old_len, short.new_start), (0, 1));
     }
 
     #[test]
