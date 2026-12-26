@@ -39,7 +39,6 @@ export function AppProvider({ children }: PropsWithChildren): React.JSX.Element 
     [view, recentRepos, forgetRepo, skipDiscardWarning, github],
   );
 
-
   return (
     <AppContext.Provider value={appData}>
       <GitOperationsContext.Provider value={operations}>

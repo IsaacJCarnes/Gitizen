@@ -73,15 +73,14 @@ export function stashItem(
   else if (status?.branch === null) blocked = "Check out a branch to stash changes on it";
   const label = `Stash ${what}`;
   const asNew = {
-    title: blocked ?? `Set aside in a stash of its own on ${status?.branch}, to bring back later`,
-    disabled: Boolean(blocked),
+    title: `Set aside in a stash of its own on ${status?.branch}, to bring back later`,
+    blocked,
     onSelect: () => void stashChanges("", paths, { kind: "new" }),
   };
   if (headStashes.length === 0) return { label, ...asNew };
   return {
     label,
-    disabled: Boolean(blocked),
-    title: blocked,
+    blocked,
     submenu: [
       { label: "New stash", ...asNew },
       "separator",

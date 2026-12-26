@@ -151,30 +151,26 @@ export default function CommitContextMenu({
     })),
     {
       label: "Checkout commit",
-      disabled: isHead,
-      title: isHead
-        ? "This commit is already checked out"
-        : "Check out this commit itself (detached HEAD), e.g. to look around or test it",
+      blocked: isHead ? "This commit is already checked out" : undefined,
+      title: "Check out this commit itself (detached HEAD), e.g. to look around or test it",
       onSelect: () => void checkoutCommit(commit.hash),
     },
     { label: "Create branch from commit…", onSelect: () => setDialog({ kind: "createBranch" }) },
     { label: "Create tag…", onSelect: () => setDialog({ kind: "createTag" }) },
     {
       label: "Cherry-pick to branch…",
-      disabled: isMerge,
-      title: isMerge ? "Merge commits can't be cherry-picked here" : undefined,
+      blocked: isMerge ? "Merge commits can't be cherry-picked here" : undefined,
       onSelect: () => setDialog({ kind: "cherryPick" }),
     },
     {
       label: "Revert commit",
-      disabled: Boolean(busy ?? detached),
-      title: busy ?? detached ?? `Add a commit to ${status?.branch} that undoes this one`,
+      blocked: busy ?? detached,
+      title: `Add a commit to ${status?.branch} that undoes this one`,
       onSelect: () => void revertCommit(commit.hash),
     },
     {
       label: `Reset ${status?.branch ?? "branch"} to this commit`,
-      disabled: Boolean(resetBlocked),
-      title: resetBlocked,
+      blocked: resetBlocked,
       submenu: (["soft", "mixed", "hard"] as const).map((mode) => ({
         label: `${RESET_MODES[mode].label}…`,
         title: `Move ${status?.branch} back here; ${RESET_MODES[mode].keeps}`,
@@ -186,8 +182,8 @@ export default function CommitContextMenu({
     entries.unshift(
       {
         label: `Squash ${pluralize(selectedCommits.length, "commit")}…`,
-        disabled: Boolean(squashBlocked),
-        title: squashBlocked ?? "Make the selected commits one commit",
+        blocked: squashBlocked,
+        title: "Make the selected commits one commit",
         onSelect: () => setDialog({ kind: "squash" }),
       },
       "separator",
@@ -202,8 +198,7 @@ export default function CommitContextMenu({
         submenu: [
           {
             label: "Push tag",
-            disabled: Boolean(noRemote),
-            title: noRemote,
+            blocked: noRemote,
             onSelect: () => void pushTag(tag),
           },
           { label: "Delete tag…", onSelect: () => setDialog({ kind: "deleteTag", tag }) },
@@ -218,20 +213,17 @@ export default function CommitContextMenu({
   }
   if (isHead || otherBranch) {
     const on = otherBranch ? ` on ${otherBranch}` : "";
-    const undoMergeBlocked =
-      busy ??
-      (isOnRemote(commits, commit.hash)
-        ? "This merge is already on the remote. Revert it instead"
-        : undefined);
     const undo: MenuEntry = isMerge
       ? {
           label: `Undo merge${on}…`,
-          // Without a branch (a detached HEAD) there is nothing to move back.
-          disabled: Boolean(undoMergeBlocked ?? (isHead ? detached : undefined)),
-          title:
-            undoMergeBlocked ??
-            (isHead ? detached : undefined) ??
-            `Move ${otherBranch ?? status?.branch} back to before the merge`,
+          blocked:
+            busy ??
+            (isOnRemote(commits, commit.hash)
+              ? "This merge is already on the remote. Revert it instead"
+              : undefined) ??
+            // Without a branch (a detached HEAD) there is nothing to move back.
+            (isHead ? detached : undefined),
+          title: `Move ${otherBranch ?? status?.branch} back to before the merge`,
           onSelect: () => setDialog({ kind: "confirmUndoMerge" }),
         }
       : {
@@ -259,8 +251,8 @@ export default function CommitContextMenu({
     },
     {
       label: "View on GitHub",
-      disabled: !githubPage,
-      title: githubPage ? githubPage : "This repository has no github.com remote",
+      blocked: githubPage ? undefined : "This repository has no github.com remote",
+      title: githubPage ?? undefined,
       onSelect: () => githubPage && void gitizen.openInBrowser(githubPage).catch(reportError),
     },
   );
@@ -347,8 +339,8 @@ export default function CommitContextMenu({
             first. Commit them on {status?.branch ?? "the current commit"}, or stash them.
           </p>
           <p>
-            A stash keeps the changes aside without committing them. Bring them back later with
-            Pop, in the Stash section of the sidebar on {status?.branch ?? "this branch"}.
+            A stash keeps the changes aside without committing them. Bring them back later by
+            clicking the stash in the history and choosing Pop.
           </p>
         </ActionModal>
       )}

@@ -100,7 +100,7 @@ fn require_branch<'a>(dir: &Path, name: &'a str) -> Result<&'a str, String> {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum ChangesOnSwitch {
-    /// Stash them on the branch being left (its one stash), to pop later.
+    /// Stash them on the branch being left, to pop later.
     Leave,
     /// Carry them over to the other branch, as `git checkout` does.
     Bring,
@@ -119,8 +119,8 @@ fn require_remote_branch(dir: &Path, remote_branch: &str) -> Result<String, Stri
 /// uncommitted changes. Leaving them stashes them on the current branch;
 /// if that branch already has a stash and the two conflict, it stops there
 /// ("conflicts", without switching) for the conflict editor, like stashing
-/// does. Bringing them fails, changing nothing, if `name` changes the same
-/// files. With `remote_branch` ("origin/x"), a `name` that doesn't exist yet
+/// does. Bringing them goes through a stash if `name` changes the same files,
+/// which may stop on conflicts there (see `bring_in`). With `remote_branch` ("origin/x"), a `name` that doesn't exist yet
 /// is first made there, tracking it.
 #[tauri::command]
 pub async fn switch_branch(

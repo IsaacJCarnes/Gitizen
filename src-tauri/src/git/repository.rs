@@ -5,7 +5,7 @@ use ts_rs::TS;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use serde::Serialize;
 
@@ -59,8 +59,7 @@ impl OpenRepository {
     /// inside the repository was picked. Fails with
     /// `OpenError::NotARepository` if the folder is not inside a work tree.
     pub fn open(&self, directory: PathBuf) -> Result<PathBuf, OpenError> {
-        let root = is_work_tree(&directory).then(|| work_tree_root(&directory)).flatten();
-        let Some(root) = root else {
+        let Some(root) = work_tree_root(&directory) else {
             return Err(OpenError::NotARepository {
                 path: directory.to_string_lossy().into_owned(),
                 message: "That folder is not a git repository".into(),
@@ -120,22 +119,30 @@ pub fn has_commits(dir: &Path) -> bool {
     run_git(dir, ["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok()
 }
 
+/// The git folder of each repository folder, as far as they are known.
+static GIT_DIRS: LazyLock<Mutex<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Default::default);
+
 /// The repository's git folder (a linked worktree's own one, not the
-/// common one), as an absolute path. Asked of git once per folder and then
-/// remembered, since every refresh looks in it several times; asked again
-/// if the remembered folder is gone (the repository was deleted or moved).
+/// common one), as an absolute path. Learnt on opening the repository (or
+/// asked of git once) and then remembered, since every refresh looks in it
+/// several times; asked again if the remembered folder is gone (the
+/// repository was deleted or moved).
 pub fn git_dir(dir: &Path) -> Result<PathBuf, String> {
-    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
-    let known = KNOWN.get_or_init(Default::default);
-    let remembered = known.lock().ok().and_then(|known| known.get(dir).cloned());
+    let remembered = GIT_DIRS.lock().ok().and_then(|known| known.get(dir).cloned());
     if let Some(git_dir) = remembered.filter(|git_dir| git_dir.is_dir()) {
         return Ok(git_dir);
     }
-    let git_dir = PathBuf::from(run_git(dir, ["rev-parse", "--absolute-git-dir"])?.trim());
-    if let Ok(mut known) = known.lock() {
+    let git_dir = run_git(dir, ["rev-parse", "--absolute-git-dir"])?;
+    Ok(remember_git_dir(dir, git_dir.trim()))
+}
+
+/// Remembers `git_dir` as the git folder of the repository at `dir`.
+fn remember_git_dir(dir: &Path, git_dir: &str) -> PathBuf {
+    let git_dir = PathBuf::from(git_dir);
+    if let Ok(mut known) = GIT_DIRS.lock() {
         known.insert(dir.to_path_buf(), git_dir.clone());
     }
-    Ok(git_dir)
+    git_dir
 }
 
 /// Where `name` (e.g. "MERGE_HEAD") is in the git folder. Only for files
@@ -158,16 +165,29 @@ pub fn is_work_tree(directory: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The top folder of the work tree `directory` is in. git prints paths
+/// The top folder of the work tree `directory` is in, or None if it isn't in
+/// one. git prints paths
 /// (in `git status`, diffs) from there but reads the paths it is given from
 /// the folder it runs in, so commands must run at the top for the two to
 /// agree. Worked out from `directory` rather than taken from
 /// `--show-toplevel`, which on Windows would turn its separators into "/".
+///
+/// One git call answers everything opening needs, the git folder included,
+/// which is remembered for the first refresh.
 fn work_tree_root(directory: &Path) -> Option<PathBuf> {
-    // The path from the top down to `directory`, e.g. "src/ui/" ("" at the top).
-    let prefix = run_git(directory, ["rev-parse", "--show-prefix"]).ok()?;
-    let depth = prefix.trim().split('/').filter(|part| !part.is_empty()).count();
-    directory.ancestors().nth(depth).map(Path::to_path_buf)
+    let output =
+        run_git(directory, ["rev-parse", "--is-inside-work-tree", "--show-prefix", "--absolute-git-dir"]).ok()?;
+    // One line each. The prefix is the path from the top down to
+    // `directory`, e.g. "src/ui/" (an empty line at the top).
+    let mut lines = output.lines();
+    let (inside, prefix, git_dir) = (lines.next()?, lines.next()?, lines.next()?);
+    if inside != "true" {
+        return None;
+    }
+    let depth = prefix.split('/').filter(|part| !part.is_empty()).count();
+    let root = directory.ancestors().nth(depth)?;
+    remember_git_dir(root, git_dir);
+    Some(root.to_path_buf())
 }
 
 /// Runs `git init` in `directory`, which must be an existing folder that is

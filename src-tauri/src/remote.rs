@@ -129,7 +129,7 @@ fn fetch_in(dir: &Path, background: bool) -> Result<(), String> {
 /// Pulls the current branch's upstream into it. Without a `pull.rebase`
 /// setting this merges, as GitHub Desktop does; git's own settings win
 /// otherwise. Stopping on conflicts succeeds, leaving them to the conflict
-/// popup.
+/// editor.
 #[tauri::command]
 pub async fn pull(repo: Repo<'_>) -> Result<(), String> {
     let dir = repo.require()?;

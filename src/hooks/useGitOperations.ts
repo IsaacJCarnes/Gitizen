@@ -18,6 +18,7 @@ import type {
 } from "../../shared/gitTypes";
 import { gitizen } from "../api/gitizen";
 import { toAppError, type AppError } from "../utils/errors";
+import { headCommit } from "../utils/history";
 import { attempt, loadOrReset } from "../utils/load";
 import { useAutoRefresh, type RefreshTimes } from "./useAutoRefresh";
 import { useBranchSwitch } from "./useBranchSwitch";
@@ -525,14 +526,10 @@ export function useGitOperations({
   });
   prepareMessageRef.current = fillPreparedMessage;
 
-  /**
-   * Shows `directory` (already opened by the backend), clears the previous
-   * repository's selections and reports it as opened. The index is left as
-   * it is, so the checkboxes show what is really staged.
-   */
-  const showRepository = useCallback(
-    async (directory: string): Promise<void> => {
-      // Refreshes still running may answer for the previous repository.
+  /** Makes `directory` the repository shown (null: none), forgetting the previous one's selections. */
+  const switchTo = useCallback(
+    (directory: string | null): void => {
+      // Refreshes still running answer for the previous repository: drop them.
       shownFull.current = shownWorking.current = ++refreshCount.current;
       resetForm(directory);
       setRepo(directory);
@@ -542,19 +539,29 @@ export function useGitOperations({
       setSelectedFile(null);
       setFileDiff(NO_DIFF);
       selectCommit(null);
+    },
+    [selectCommit, resetForm, resetSync],
+  );
+
+  /**
+   * Shows `directory` (already opened by the backend) and reports it as
+   * opened. The index is left as it is, so the checkboxes show what is
+   * really staged.
+   */
+  const showRepository = useCallback(
+    async (directory: string): Promise<void> => {
+      switchTo(directory);
       onRepositoryOpened?.(directory);
       // From now on, changes made anywhere (an editor, a terminal) refresh by themselves.
       gitizen.watchRepository().catch(console.error);
       await refresh();
     },
-    [refresh, selectCommit, resetForm, onRepositoryOpened, resetSync],
+    [refresh, switchTo, onRepositoryOpened],
   );
 
   const closeRepository = useCallback(
     async (reason?: string): Promise<void> => {
-      // Refreshes still running answer for the closed repository: drop them.
-      shownFull.current = shownWorking.current = ++refreshCount.current;
-      setRepo(null);
+      switchTo(null);
       setStatus(null);
       statusRef.current = null;
       setCommits([]);
@@ -563,18 +570,11 @@ export function useGitOperations({
       setStamps({});
       setStashes([]);
       setConflicts(NO_CONFLICTS);
-      lastOperation.current = null;
-      resetSync();
-      setStashConflict(null);
-      setSelectedFile(null);
-      setFileDiff(NO_DIFF);
       setSelectedConflict(null);
-      selectCommit(null);
-      resetForm(null);
       await gitizen.closeRepo().catch(() => undefined);
       if (reason) setError({ kind: "failed", message: reason });
     },
-    [selectCommit, resetForm, resetSync],
+    [switchTo],
   );
   closeRef.current = (reason) => void closeRepository(reason);
 
@@ -715,7 +715,7 @@ export function useGitOperations({
   // ticked). Reloaded only when a refresh finds the file, the index or HEAD
   // changed, which is all the diff depends on.
   const selectedPath = selectedFile?.path ?? null;
-  const headHash = commits.find((commit) => commit.refs.some((ref) => ref.current))?.hash;
+  const headHash = headCommit(commits)?.hash;
   const diffStamp = selectedPath === null ? "" : `${headHash}|${stamps[selectedPath]}`;
   const { queued, diffLoaded, reloadToken } = staging;
   useEffect(() => {

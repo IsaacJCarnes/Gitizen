@@ -39,8 +39,7 @@ export function useBranchMenu(): {
       { label: `Rename ${name}…`, onSelect: () => setDialog({ kind: "rename", branch }) },
       {
         label: `Delete ${name}…`,
-        disabled: branch.current,
-        title: branch.current ? "Switch to another branch to delete this one" : undefined,
+        blocked: branch.current ? "Switch to another branch to delete this one" : undefined,
         onSelect: () => setDialog({ kind: "delete", branch }),
       },
     ];
@@ -64,26 +63,26 @@ export function useBranchMenu(): {
       "separator",
       {
         label: `Merge ${name} into ${into}`,
-        disabled: Boolean(why),
-        title: why ?? `Bring ${name}'s ${ahead} into ${into} with a merge commit`,
+        blocked: why,
+        title: `Bring ${name}'s ${ahead} into ${into} with a merge commit`,
         onSelect: () => void mergeBranch(name),
       },
       {
         label: `Fast-forward merge ${name} into ${into}`,
-        disabled: Boolean(whyNoFastForward),
-        title: whyNoFastForward ?? `Move ${into} up to ${name} (${ahead}), without a merge commit`,
+        blocked: whyNoFastForward,
+        title: `Move ${into} up to ${name} (${ahead}), without a merge commit`,
         onSelect: () => void mergeBranch(name, true),
       },
       {
         label: `Rebase ${into} onto ${name}`,
-        disabled: Boolean(why),
-        title: why ?? `Replay ${into}'s own commits on top of ${name}, keeping history in a line`,
+        blocked: why,
+        title: `Replay ${into}'s own commits on top of ${name}, keeping history in a line`,
         onSelect: () => void rebaseOntoBranch(name),
       },
       {
         label: `Squash and merge ${name} into ${into}…`,
-        disabled: Boolean(why),
-        title: why ?? `Bring ${name}'s ${ahead} into ${into} as one new commit`,
+        blocked: why,
+        title: `Bring ${name}'s ${ahead} into ${into} as one new commit`,
         onSelect: () => setDialog({ kind: "squash", branch }),
       },
     );

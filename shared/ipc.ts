@@ -195,8 +195,7 @@ export interface GitizenApi {
   discardLines(path: string, diff: string, lines: number[]): Promise<void>;
   /** True when `path` is a text file in the working directory small enough to edit. */
   canEditFile(path: string): Promise<boolean>;
-  /** The working-tree file's text with "
-" line endings; rejects for binary, missing or huge files. */
+  /** The working-tree file's text with "\n" line endings; rejects for binary, missing or huge files. */
   workingFile(path: string): Promise<string>;
   /** Overwrites the working-tree file with `text` (keeping its line endings), without staging it. */
   saveWorkingFile(path: string, text: string): Promise<void>;
@@ -326,9 +325,9 @@ export interface GitizenApi {
    * Switches to local branch `name`, first leaving any uncommitted changes
    * on the current branch (stashed, which may stop on conflicts with its
    * stash like `stashChanges`, without switching) or bringing them along
-   * (rejects, changing nothing, when `name` changes the same files). With
-   * `remoteBranch` ("origin/x"), a `name` that doesn't exist yet is made
-   * first, tracking it.
+   * (through a stash when `name` changes the same files, which may stop on
+   * conflicts there). With `remoteBranch` ("origin/x"), a `name` that
+   * doesn't exist yet is made first, tracking it.
    */
   switchBranch(name: string, changes: ChangesOnSwitch, remoteBranch?: string): Promise<StashOutcome>;
   /**

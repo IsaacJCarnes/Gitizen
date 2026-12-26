@@ -13,9 +13,9 @@
 //! restart.
 
 use ts_rs::TS;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +23,10 @@ use crate::working_tree::{diff_options, run_diff};
 use crate::conflicts::{conflicted_files, require_no_operation, Operation};
 use crate::git::parsers::parse_name_status;
 use crate::git::repository::{
-    assert_branch_name, assert_hash, git_path, read_git_file, require_current_branch, Repo, EMPTY_TREE,
+    assert_branch_name, assert_hash, current_branch, git_path, read_git_file, require_current_branch, Repo, EMPTY_TREE,
 };
 use crate::git::runner::{git_command, run_command, run_git};
-use crate::git::types::CommitFile;
+use crate::git::types::{CommitFile, GitCommit, RefType};
 use crate::util::{file_in_repo, unique_temp_dir};
 
 /// The message (after "On <branch>: ") of stashes Gitizen makes for itself
@@ -149,54 +149,49 @@ fn stash_entries(dir: &Path) -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
-/// The message of a stash made on `branch`, or None if it was made on
-/// another branch (or is one of Gitizen's own in-progress stashes).
-fn message_on(subject: &str, branch: &str) -> Option<String> {
-    parse_subject(subject, Some(branch)).filter(|(on, _)| on == branch).map(|(_, message)| message)
-}
-
 /// The branch a stash was made on and its message, from its reflog subject
 /// ("On <branch>: <message>" or "WIP on <branch>: <hash> <subject>"). None
 /// for stashes made on a detached HEAD and Gitizen's in-progress ones.
 ///
 /// A stash saved with `git stash store -m <message>` (as scripts and other
 /// tools do) has no "On <branch>: " prefix, so its branch isn't recorded:
-/// it counts as `unprefixed_branch`'s (the checked-out branch), with the
-/// whole subject as its message, or is left out when that is None.
-fn parse_subject(subject: &str, unprefixed_branch: Option<&str>) -> Option<(String, String)> {
+/// it counts as `unprefixed_branch`'s (the checked-out branch, only looked up
+/// for such a stash), with the whole subject as its message, or is left out
+/// when that is None.
+fn parse_subject(subject: &str, unprefixed_branch: impl Fn() -> Option<String>) -> Option<(String, String)> {
     // A message written by a tool that adds a UTF-8 byte order mark.
     let subject = subject.trim_start_matches('\u{feff}');
-    let Some(rest) = subject.strip_prefix("On ").or_else(|| subject.strip_prefix("WIP on ")) else {
-        return unprefixed_branch.map(|branch| (branch.to_string(), subject.to_string()));
-    };
-    // Branch names can't contain ':', so the first ": " ends the name.
-    let Some((branch, message)) = rest.split_once(": ") else {
-        // e.g. "On second thought" from `git stash store`.
-        return unprefixed_branch.map(|branch| (branch.to_string(), subject.to_string()));
+    let prefixed = subject.strip_prefix("On ").or_else(|| subject.strip_prefix("WIP on "));
+    // Branch names can't contain ':', so the first ": " ends the name. There
+    // is none in e.g. "On second thought" from `git stash store`.
+    let Some((branch, message)) = prefixed.and_then(|rest| rest.split_once(": ")) else {
+        return unprefixed_branch().map(|branch| (branch, subject.to_string()));
     };
     (branch != "(no branch)" && message != INTERNAL).then(|| (branch.to_string(), message.to_string()))
 }
 
-/// The newest stash made on `branch`: its hash and message.
-fn find_branch_stash(dir: &Path, branch: &str) -> Result<Option<(String, String)>, String> {
+/// The hash and message of each stash made on `branch`, newest first
+/// (without Gitizen's own in-progress ones).
+fn stashes_on(dir: &Path, branch: &str) -> Result<Vec<(String, String)>, String> {
     Ok(stash_entries(dir)?
         .into_iter()
-        .find_map(|(hash, subject)| message_on(&subject, branch).map(|message| (hash, message))))
+        .filter_map(|(hash, subject)| {
+            let (on, message) = parse_subject(&subject, || Some(branch.to_string()))?;
+            (on == branch).then_some((hash, message))
+        })
+        .collect())
 }
 
 /// The hash of `branch`'s stash `hash`, or of its newest stash when `hash`
 /// is None. Refuses a stash that isn't one of `branch`'s.
 fn pick_branch_stash(dir: &Path, branch: &str, hash: Option<&str>) -> Result<String, String> {
-    let Some(hash) = hash else {
-        return find_branch_stash(dir, branch)?
-            .map(|(hash, _)| hash)
-            .ok_or_else(|| format!("{branch} has no stash."));
-    };
-    stash_entries(dir)?
-        .into_iter()
-        .find(|(entry, subject)| entry == hash && message_on(subject, branch).is_some())
-        .map(|(entry, _)| entry)
-        .ok_or_else(|| format!("That stash is no longer one of {branch}'s stashes."))
+    let mut hashes = stashes_on(dir, branch)?.into_iter().map(|(hash, _)| hash);
+    match hash {
+        None => hashes.next().ok_or_else(|| format!("{branch} has no stash.")),
+        Some(hash) => hashes
+            .find(|entry| entry == hash)
+            .ok_or_else(|| format!("That stash is no longer one of {branch}'s stashes.")),
+    }
 }
 
 /// Removes the stash entry whose commit is `hash` (by its current position,
@@ -246,62 +241,68 @@ fn branch_for_stash(dir: &Path) -> Result<String, String> {
 }
 
 /// Every stash made on a branch, newest (stash@{0}) first, so the history
-/// can show them all, not only the checked-out branch's.
-pub(crate) fn stashes_in(dir: &Path) -> Result<Vec<BranchStash>, String> {
+/// can show them all, not only the checked-out branch's. `history` gives the
+/// loaded commits (see `state::log_in`), which usually tell where a stash
+/// attaches without asking git; it is only called if there are stashes.
+pub(crate) fn stashes_in<'a>(
+    dir: &Path,
+    history: impl Fn() -> &'a [GitCommit] + Sync,
+) -> Result<Vec<BranchStash>, String> {
     // Like `stash_entries`, plus each stash's parents: the first is the
     // commit it was made on.
     let output = run_git(dir, ["stash", "list", "--format=%H%x00%P%x00%gs"])?;
-    // Stashes that don't say which branch they were made on go with the
-    // checked-out one (see `parse_subject`).
-    let checked_out = crate::git::repository::current_branch(dir);
-    let mut stashes = Vec::new();
-    // Every line counts towards the index, even the ones left out here.
-    for (index, line) in (0u32..).zip(output.lines()) {
-        let mut fields = line.splitn(3, '\0');
-        let (Some(hash), Some(parents), Some(subject)) = (fields.next(), fields.next(), fields.next()) else {
-            continue;
-        };
-        let Some((branch, message)) = parse_subject(subject, checked_out.as_deref()) else {
-            continue;
-        };
-        let base = parents.split_whitespace().next().unwrap_or_default().to_string();
-        stashes.push(describe(dir, hash.to_string(), index, base, branch, message));
+    // Every line counts towards the index, even the ones left out later.
+    let lines: Vec<(u32, &str)> = (0..).zip(output.lines()).collect();
+    if lines.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(stashes)
+    // Asked of git by the first stash that needs it, if any does.
+    let checked_out = LazyLock::new(|| current_branch(dir));
+    let describe = |&(index, line): &(u32, &str)| describe(dir, &history, index, line, || checked_out.clone());
+    // A stash seen for the first time takes a git call of its own (its
+    // files), so a few threads share the stashes out.
+    const WORKERS: usize = 8;
+    Ok(std::thread::scope(|scope| {
+        let working: Vec<_> = lines
+            .chunks(lines.len().div_ceil(WORKERS))
+            .map(|lines| scope.spawn(|| lines.iter().filter_map(describe).collect::<Vec<_>>()))
+            .collect();
+        // Joined in the order they were started, which keeps the newest first.
+        working.into_iter().flat_map(|stashes| stashes.join().expect("a stash loads")).collect()
+    }))
 }
 
-/// The current branch's stash, if it has one.
-#[cfg(test)]
-fn branch_stash_in(dir: &Path) -> Result<Option<BranchStash>, String> {
-    use crate::git::repository::current_branch;
-    // While adding to a stash, it is still the branch's (now being rebuilt).
-    let branch = read_in_progress(dir).map(|state| state.branch).or_else(|| current_branch(dir));
-    let Some(branch) = branch else {
-        return Ok(None);
-    };
-    Ok(stashes_in(dir)?.into_iter().find(|stash| stash.branch == branch))
-}
-
-/// Stash `hash` of `branch` as the history shows it: where it attaches
-/// and the files it changes.
-fn describe(dir: &Path, hash: String, index: u32, base: String, branch: String, message: String) -> BranchStash {
-    let anchor = anchor_for(dir, &base, &branch);
-    BranchStash { files: stash_files(dir, &hash), hash, index, branch, base, anchor, message }
+/// The stash on `line` of the list `stashes_in` asks for, as the history
+/// shows it, or None for one it leaves out (see `parse_subject`).
+fn describe<'a>(
+    dir: &Path,
+    history: impl Fn() -> &'a [GitCommit],
+    index: u32,
+    line: &str,
+    checked_out: impl Fn() -> Option<String>,
+) -> Option<BranchStash> {
+    let mut fields = line.splitn(3, '\0');
+    let (hash, parents, subject) = (fields.next()?.to_string(), fields.next()?, fields.next()?);
+    let (branch, message) = parse_subject(subject, checked_out)?;
+    let base = parents.split_whitespace().next().unwrap_or_default().to_string();
+    // The files first: the history may still be loading meanwhile.
+    let files = stash_files(dir, &hash);
+    let anchor = anchor_for(dir, history(), &base, &branch);
+    Some(BranchStash { hash, index, branch, base, anchor, message, files })
 }
 
 /// The files stash `hash` changes, untracked ones included. A stash commit
 /// never changes, so each one's list is asked of git once and remembered
 /// (every refresh shows every branch's stash).
 fn stash_files(dir: &Path, hash: &str) -> Vec<CommitFile> {
-    static KNOWN: OnceLock<Mutex<HashMap<String, Vec<CommitFile>>>> = OnceLock::new();
-    let known = KNOWN.get_or_init(Default::default);
-    if let Some(files) = known.lock().ok().and_then(|known| known.get(hash).cloned()) {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Vec<CommitFile>>>> = LazyLock::new(Default::default);
+    if let Some(files) = KNOWN.lock().ok().and_then(|known| known.get(hash).cloned()) {
         return files;
     }
     let output = run_git(dir, ["stash", "show", "--name-status", "-z", "--include-untracked", hash]);
     let files = parse_name_status(output.as_deref().unwrap_or_default());
     // A failure isn't remembered, so it is asked again next time.
-    if let (Ok(_), Ok(mut known)) = (output, known.lock()) {
+    if let (Ok(_), Ok(mut known)) = (output, KNOWN.lock()) {
         known.insert(hash.to_string(), files.clone());
     }
     files
@@ -309,8 +310,23 @@ fn stash_files(dir: &Path, hash: &str) -> Vec<CommitFile> {
 
 /// Where the graph attaches a stash made on `base` of `branch`: `base`
 /// while the branch still contains it, else the branch's tip. A branch
-/// that no longer exists leaves it on `base`.
-fn anchor_for(dir: &Path, base: &str, branch: &str) -> String {
+/// that no longer exists leaves it on `base`. Worked out from `commits`, the
+/// loaded history, when that reaches back far enough, else asked of git.
+fn anchor_for(dir: &Path, commits: &[GitCommit], base: &str, branch: &str) -> String {
+    let is_tip = |commit: &&GitCommit| {
+        commit.refs.iter().any(|each| each.ref_type == RefType::Branch && each.name == branch)
+    };
+    if let (Some(tip), true) = (commits.iter().find(is_tip), commits.iter().any(|commit| commit.hash == base)) {
+        // Children come before parents, so one pass from the tip down finds
+        // every commit of the branch down to `base`.
+        let mut on_branch = HashSet::from([tip.hash.as_str()]);
+        for commit in commits.iter().take_while(|commit| commit.hash != base) {
+            if on_branch.contains(commit.hash.as_str()) {
+                on_branch.extend(commit.parents.iter().map(String::as_str));
+            }
+        }
+        return if on_branch.contains(base) { base.to_string() } else { tip.hash.clone() };
+    }
     let tip = format!("refs/heads/{branch}");
     // The usual case (the branch still has it) takes one git call.
     if run_git(dir, ["merge-base", "--is-ancestor", base, tip.as_str()]).is_ok() {
@@ -376,7 +392,7 @@ fn stash_into(dir: &Path, message: &str, paths: &[String], into: &StashTarget) -
         return Err("There are no changes to stash.".into());
     }
     let existing = match into {
-        StashTarget::Newest => find_branch_stash(dir, &branch)?.map(|(hash, _)| hash),
+        StashTarget::Newest => stashes_on(dir, &branch)?.into_iter().next().map(|(hash, _)| hash),
         StashTarget::New => None,
         StashTarget::Existing { hash } => Some(pick_branch_stash(dir, &branch, Some(hash))?),
     };
@@ -625,10 +641,10 @@ pub(crate) fn finish_in(dir: &Path) -> Result<(), String> {
             }
         }
         Kind::Add => {
-            let message = stash_entries(dir)?
+            let message = stashes_on(dir, &state.branch)?
                 .into_iter()
                 .find(|(hash, _)| *hash == state.existing)
-                .and_then(|(_, subject)| message_on(&subject, &state.branch))
+                .map(|(_, message)| message)
                 .unwrap_or_else(|| "Stashed with Gitizen".into());
             if has_changes(dir, &[])? {
                 push(dir, &message, &[])?;
@@ -697,6 +713,22 @@ mod tests {
         std::fs::read_to_string(dir.join(name)).unwrap_or_default()
     }
 
+    /// `stashes_in`, checking that the loaded history and git itself agree on
+    /// where each stash attaches.
+    fn list_stashes(dir: &Path) -> Vec<BranchStash> {
+        let commits = crate::state::log_in(dir).unwrap();
+        let stashes = stashes_in(dir, || &commits).unwrap();
+        assert_eq!(stashes, stashes_in(dir, || &[]).unwrap());
+        stashes
+    }
+
+    /// The current branch's newest stash, if it has one.
+    fn branch_stash(dir: &Path) -> Option<BranchStash> {
+        // While adding to a stash, it is still the branch's (now being rebuilt).
+        let branch = read_in_progress(dir).map(|state| state.branch).or_else(|| current_branch(dir))?;
+        list_stashes(dir).into_iter().find(|stash| stash.branch == branch)
+    }
+
     fn stash_count(dir: &Path) -> usize {
         stash_entries(dir).unwrap().len()
     }
@@ -720,12 +752,11 @@ mod tests {
         assert_eq!(stash_in(&dir, "First", &["a.txt".into()]).unwrap(), StashOutcome::Done);
         assert_eq!(read(&dir, "a.txt"), "1\n2\n3\n");
         assert_eq!(read(&dir, "b.txt"), "B\n");
-        let stash = branch_stash_in(&dir).unwrap().unwrap();
+        let stash = branch_stash(&dir).unwrap();
         assert_eq!(stash.message, "First");
         assert_eq!(stash.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
         assert_eq!(stash.base, git(&dir, &["rev-parse", "HEAD"]).trim());
-        assert!(stash_diff_in(&dir, &stash.hash, "a.txt", None).unwrap().contains("-2
-+A"));
+        assert!(stash_diff_in(&dir, &stash.hash, "a.txt", None).unwrap().contains("-2\n+A"));
 
         // Adding a new file and a staged edit: still one stash, holding all.
         std::fs::write(dir.join("new.txt"), "new\n").unwrap();
@@ -735,7 +766,7 @@ mod tests {
         assert_eq!(stash_in(&dir, "", &paths).unwrap(), StashOutcome::Done);
         assert_eq!(stash_count(&dir), 1);
         assert!(read_in_progress(&dir).is_none());
-        let stash = branch_stash_in(&dir).unwrap().unwrap();
+        let stash = branch_stash(&dir).unwrap();
         assert_eq!(stash.message, "First");
         let mut files: Vec<_> = stash.files.iter().map(|file| file.path.clone()).collect();
         files.sort();
@@ -750,9 +781,9 @@ mod tests {
         // don't see it. Popping brings everything back.
         git(&dir, &["stash", "push", "-q", "-u", "-m", "keep it"]);
         git(&dir, &["checkout", "-q", "-b", "other"]);
-        assert!(branch_stash_in(&dir).unwrap().is_none());
+        assert!(branch_stash(&dir).is_none());
         git(&dir, &["checkout", "-q", "main"]);
-        assert_eq!(branch_stash_in(&dir).unwrap().unwrap().message, "keep it");
+        assert_eq!(branch_stash(&dir).unwrap().message, "keep it");
         drop_in(&dir, None, None).unwrap();
         assert_eq!(pop_in(&dir, None).unwrap(), StashOutcome::Done);
         assert_eq!(stash_count(&dir), 0);
@@ -770,7 +801,7 @@ mod tests {
             std::fs::write(dir.join("a.txt"), format!("1\n{text}\n3\n")).unwrap();
             git(&dir, &["stash", "push", "-q", "-m", message]);
         }
-        let stashes = stashes_in(&dir).unwrap();
+        let stashes = list_stashes(&dir);
         let listed: Vec<_> = stashes.iter().map(|stash| (stash.index, stash.message.as_str())).collect();
         assert_eq!(listed, [(0, "third"), (1, "second"), (2, "first")]);
         assert!(stashes.iter().all(|stash| stash.branch == "main"));
@@ -781,7 +812,7 @@ mod tests {
         git(&dir, &["checkout", "-q", "--", "a.txt"]);
         // Drops the middle one, by hash even though its index moved.
         drop_in(&dir, Some("main"), Some(&stashes[1].hash)).unwrap();
-        let left: Vec<_> = stashes_in(&dir).unwrap().into_iter().map(|stash| stash.message).collect();
+        let left: Vec<_> = list_stashes(&dir).into_iter().map(|stash| stash.message).collect();
         assert_eq!(left, ["third"]);
         assert!(pop_in(&dir, Some(&stashes[1].hash)).unwrap_err().contains("no longer"));
         git(&dir, &["checkout", "-q", "-b", "other"]);
@@ -801,15 +832,15 @@ mod tests {
         for message in ["first", "second", "third"] {
             assert_eq!(stash(message, message, &StashTarget::New).unwrap(), StashOutcome::Done);
         }
-        let messages = || stashes_in(&dir).unwrap().into_iter().map(|stash| stash.message).collect::<Vec<_>>();
+        let messages = || list_stashes(&dir).into_iter().map(|stash| stash.message).collect::<Vec<_>>();
         assert_eq!(messages(), ["third", "second", "first"]);
 
         // Added to the middle one, which keeps its message; the others stay.
-        let before = stashes_in(&dir).unwrap();
+        let before = list_stashes(&dir);
         let second = StashTarget::Existing { hash: before[1].hash.clone() };
         assert_eq!(stash("more.txt", "", &second).unwrap(), StashOutcome::Done);
         assert_eq!(messages(), ["second", "third", "first"]);
-        let after = stashes_in(&dir).unwrap();
+        let after = list_stashes(&dir);
         let mut files: Vec<_> = after[0].files.iter().map(|file| file.path.as_str()).collect();
         files.sort();
         assert_eq!(files, ["more.txt", "second"]);
@@ -833,7 +864,7 @@ mod tests {
         std::fs::write(dir.join("new[1].txt"), "new\n").unwrap();
         std::fs::write(dir.join("other.txt"), "other\n").unwrap();
         stash_in(&dir, "Mine", &[]).unwrap();
-        let hash = stashes_in(&dir).unwrap()[0].hash.clone();
+        let hash = list_stashes(&dir)[0].hash.clone();
         let list = || git(&dir, &["stash", "list", "--format=%H"]).trim().to_string();
         let clean = || {
             git(&dir, &["reset", "-q", "--hard"]);
@@ -885,7 +916,7 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "1\nstashed\n3\n").unwrap();
         std::fs::write(dir.join("untracked.txt"), "u\n").unwrap();
         stash_in(&dir, "Mine", &[]).unwrap();
-        let hash = stashes_in(&dir).unwrap()[0].hash.clone();
+        let hash = list_stashes(&dir)[0].hash.clone();
         commit_file(&dir, "a.txt", "1\ncommitted\n3\n");
 
         // With the branch: abort takes the untracked file away again.
@@ -927,7 +958,7 @@ mod tests {
         git(&dir, &["checkout", "-q", "--", "a.txt"]);
         git(&dir, &["stash", "store", "-m", "\u{feff}1 of 2: Fix the warnings", &hash]);
 
-        let stashes = stashes_in(&dir).unwrap();
+        let stashes = list_stashes(&dir);
         let found: Vec<_> = stashes.iter().map(|stash| (stash.branch.as_str(), stash.message.as_str())).collect();
         assert_eq!(found, [("main", "1 of 2: Fix the warnings")]);
         assert_eq!(stashes[0].hash, hash);
@@ -944,7 +975,7 @@ mod tests {
         git(&dir, &["checkout", "-q", "--", "a.txt"]);
         git(&dir, &["stash", "store", "-m", "Detached fix", &hash]);
         git(&dir, &["checkout", "-q", "--detach"]);
-        assert!(stashes_in(&dir).unwrap().is_empty());
+        assert!(list_stashes(&dir).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -960,7 +991,7 @@ mod tests {
         stash_in(&dir, "On side", &[]).unwrap();
 
         // Both stashes are listed, each with its own branch.
-        let stashes = stashes_in(&dir).unwrap();
+        let stashes = list_stashes(&dir);
         let mut found: Vec<_> = stashes.iter().map(|stash| (stash.branch.as_str(), stash.message.as_str())).collect();
         found.sort();
         assert_eq!(found, [("main", "On main"), ("side", "On side")]);
@@ -973,7 +1004,7 @@ mod tests {
         git(&dir, &["reset", "-q", "--soft", "HEAD~1"]);
         git(&dir, &["commit", "-q", "-m", "Redone"]);
         let new_tip = git(&dir, &["rev-parse", "side"]).trim().to_string();
-        let side = stashes_in(&dir).unwrap().into_iter().find(|stash| stash.branch == "side").unwrap();
+        let side = list_stashes(&dir).into_iter().find(|stash| stash.branch == "side").unwrap();
         assert_eq!(side.base, side_tip);
         assert_eq!(side.anchor, new_tip);
         let history = crate::state::log_in(&dir).unwrap();
@@ -981,7 +1012,7 @@ mod tests {
 
         // Another branch's stash can be discarded without switching to it.
         drop_in(&dir, Some("main"), None).unwrap();
-        assert_eq!(stashes_in(&dir).unwrap().len(), 1);
+        assert_eq!(list_stashes(&dir).len(), 1);
         assert!(drop_in(&dir, Some("main"), None).unwrap_err().contains("no stash"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1042,7 +1073,7 @@ mod tests {
         assert_eq!(operation_in(&dir), Some(Operation::Stash));
         assert_eq!(conflicted_files(&dir).unwrap().len(), 1);
         assert!(stash_in(&dir, "", &[]).unwrap_err().contains("Finish or abort"));
-        assert_eq!(branch_stash_in(&dir).unwrap().unwrap().message, "Mine");
+        assert_eq!(branch_stash(&dir).unwrap().message, "Mine");
 
         // Abort: the stash and every change are as they were.
         abort_in(&dir).unwrap();
@@ -1059,7 +1090,7 @@ mod tests {
         assert_eq!(stash_count(&dir), 1);
         assert_eq!(read(&dir, "a.txt"), "1\n2\n3\n");
         assert_eq!((read(&dir, "b.txt"), read(&dir, "loose.txt")), ("other\n".into(), "loose\n".into()));
-        let stash = branch_stash_in(&dir).unwrap().unwrap();
+        let stash = branch_stash(&dir).unwrap();
         assert_eq!(git(&dir, &["show", &format!("{}:a.txt", stash.hash)]), "1\nboth\n3\n");
         assert_eq!(stash.message, "Mine");
 

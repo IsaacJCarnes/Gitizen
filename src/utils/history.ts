@@ -8,15 +8,19 @@ export const RESET_MODES: Record<ResetMode, { label: string; keeps: string }> = 
   hard: { label: "Hard", keeps: "their changes, and any uncommitted changes, are thrown away" },
 };
 
+/** The checked-out commit (HEAD), if it is among `commits`. */
+export function headCommit(commits: GitCommit[]): GitCommit | undefined {
+  return commits.find((commit) => commit.refs.some((ref) => ref.current));
+}
+
 /**
  * The commits from HEAD back along first parents to (not including)
  * `target`, newest first, or null if `target` isn't on that line.
  */
 export function commitsAfter(commits: GitCommit[], target: string): GitCommit[] | null {
   const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
-  const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
   const after: GitCommit[] = [];
-  for (let commit = head; commit; commit = byHash.get(commit.parents[0])) {
+  for (let commit = headCommit(commits); commit; commit = byHash.get(commit.parents[0])) {
     if (commit.hash === target) return after;
     after.push(commit);
   }

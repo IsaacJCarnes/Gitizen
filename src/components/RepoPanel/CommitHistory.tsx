@@ -2,53 +2,19 @@ import "./CommitHistory.css";
 import { useMemo } from "react";
 import { useGitOperationsContext } from "../../context/GitOperationsContext";
 import type { BranchStash, GitCommit, GitRef } from "../../../shared/gitTypes";
-import { buildCommitGraph, laneColor, type GraphNode } from "../../utils/commitGraph";
+import { laneColor } from "../../utils/commitGraph";
 import { useBranchColors } from "../../hooks/useBranchColors";
 import { useContextMenu } from "../../hooks/useContextMenu";
 import { branchKey } from "../../utils/branchColors";
 import { pluralize, renamePaths, shortHash } from "../../utils/format";
-import { stashCountLabel, stashesByBranch } from "../../utils/stashes";
+import { buildHistoryRows, PENDING, stashKey, type StashRow } from "../../utils/historyRows";
+import { stashCountLabel } from "../../utils/stashes";
 import ContextMenu, { type MenuEntry } from "../common/ContextMenu";
 import { useDiscardConfirmation } from "../common/DiscardConfirm";
 import { applyTitle, discardStashRequest, OPERATION_IN_PROGRESS, popLabel, stashItem } from "../Stash/stashMenu";
 import CommitContextMenu from "./CommitContextMenu";
 import CommitGraphCell, { LANE_WIDTH } from "./CommitGraphCell";
 import RefBadge from "./RefBadge";
-
-/** A branch's stashes' row in the history, drawn as a node of its own. */
-interface StashRow {
-  branch: string;
-  /** The branch's stashes, oldest (first made) first. */
-  stashes: BranchStash[];
-}
-
-/** Graph key for a branch's stash row. */
-const stashKey = (branch: string): string => `stash:${branch}`;
-
-/** Graph key for the "Uncommitted changes" row, which has no real hash. */
-const PENDING = "pending";
-
-/** Refs treated as the trunk, best first: local main, then master, then origin's. */
-const TRUNK_REFS = [
-  { type: "branch", name: "main" },
-  { type: "branch", name: "master" },
-  { type: "remote", name: "origin/main" },
-  { type: "remote", name: "origin/master" },
-] as const;
-
-/**
- * The main branch: its tip's hash, which the graph keeps in the first lane,
- * and its branch name (`main` also for `origin/main`).
- */
-function findTrunk(commits: GitCommit[]): { hash: string; branch: string } | undefined {
-  for (const ref of TRUNK_REFS) {
-    const match = commits.find((commit) =>
-      commit.refs.some(({ type, name }) => type === ref.type && name === ref.name),
-    );
-    if (match) return { hash: match.hash, branch: branchKey(ref) ?? ref.name };
-  }
-  return undefined;
-}
 
 /**
  * The commit history as a graph across all branches. When the working tree
@@ -97,49 +63,10 @@ export default function CommitHistory(): React.JSX.Element {
   const changeCount = status?.files.length ?? 0;
   const hasPending = changeCount > 0;
 
-  const { rows, graph, placements, trunkBranch } = useMemo(() => {
-    // Each branch's stashes sit just above the commit their newest is
-    // attached to; one whose commit is beyond the loaded history goes at
-    // the top, with no line.
-    const loaded = new Set(commits.map((commit) => commit.hash));
-    const stashesAt = new Map<string, StashRow[]>();
-    for (const [branch, own] of stashesByBranch(stashes)) {
-      const { anchor } = own[own.length - 1];
-      const at = loaded.has(anchor) ? anchor : "";
-      stashesAt.set(at, [...(stashesAt.get(at) ?? []), { branch, stashes: own }]);
-    }
-    // null stands for the "Uncommitted changes" row.
-    const entries: (GitCommit | null | StashRow)[] = [
-      ...(hasPending ? [null] : []),
-      ...(stashesAt.get("") ?? []),
-      ...commits.flatMap((commit) => [...(stashesAt.get(commit.hash) ?? []), commit]),
-    ];
-
-    const trunkRef = findTrunk(commits);
-    let trunk = trunkRef?.hash;
-    const head = commits.find((commit) => commit.refs.some((ref) => ref.current));
-    const nodes = entries.map((entry): GraphNode => {
-      if (entry === null) return { hash: PENDING, parents: head ? [head.hash] : [], dashed: true };
-      if ("stashes" in entry) {
-        const { anchor } = entry.stashes[entry.stashes.length - 1];
-        // Pushed aside by the uncommitted changes, it keeps its commit's colour.
-        return { hash: stashKey(entry.branch), parents: loaded.has(anchor) ? [anchor] : [], dashed: true, parentColor: true };
-      }
-      return { hash: entry.hash, parents: entry.parents };
-    });
-    // Changes on top of main stay in main's lane, else a stash on main does.
-    const trunkStash = trunk === undefined ? undefined : stashesAt.get(trunk)?.[0];
-    if (hasPending && head && head.hash === trunk) trunk = PENDING;
-    else if (trunkStash) trunk = stashKey(trunkStash.branch);
-    const graph = buildCommitGraph(nodes, trunk);
-    // Each commit's lane and colour, for working out its branches' colours.
-    const placements = new Map(
-      entries.flatMap((entry, index) =>
-        entry && !("stashes" in entry) ? [[entry.hash, graph.rows[index]] as const] : [],
-      ),
-    );
-    return { rows: entries, graph, placements, trunkBranch: trunkRef?.branch };
-  }, [commits, hasPending, stashes]);
+  const { rows, graph, placements, trunkBranch } = useMemo(
+    () => buildHistoryRows(commits, stashes, hasPending),
+    [commits, stashes, hasPending],
+  );
   const branchColors = useBranchColors(repo, commits, placements, trunkBranch);
 
   const width = graph.laneCount * LANE_WIDTH;
@@ -196,20 +123,20 @@ export default function CommitHistory(): React.JSX.Element {
     return [
       {
         label: pop.label,
-        disabled: Boolean(busy),
-        title: busy ?? pop.title,
+        blocked: busy,
+        title: pop.title,
         onSelect: () => void popStash(stash.branch, stash.hash),
       },
       {
         label: "Apply stash",
-        disabled: Boolean(busy),
-        title: busy ?? applyTitle(stash, status?.branch),
+        blocked: busy,
+        title: applyTitle(stash, status?.branch),
         onSelect: () => void applyStash(stash.hash),
       },
       {
         label: "Discard stash…",
-        disabled: Boolean(busy),
-        title: busy ?? "Delete the stash for good",
+        blocked: busy,
+        title: "Delete the stash for good",
         onSelect: () => confirmDiscard(discardStashRequest(git, stash)),
       },
     ];
@@ -219,8 +146,8 @@ export default function CommitHistory(): React.JSX.Element {
     "separator",
     {
       label: "Discard all changes…",
-      disabled: Boolean(busy),
-      title: busy ?? "Put every file back as it was in the last commit",
+      blocked: busy,
+      title: "Put every file back as it was in the last commit",
       onSelect: () =>
         confirmDiscard({
           title: "Discard all changes?",

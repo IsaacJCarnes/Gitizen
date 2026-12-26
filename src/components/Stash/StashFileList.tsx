@@ -91,11 +91,8 @@ export default function StashFileList(): React.JSX.Element | null {
           entries={[
             {
               label: "Apply file",
-              disabled: conflicts.operation !== null,
-              title:
-                conflicts.operation !== null
-                  ? OPERATION_IN_PROGRESS
-                  : "Bring only this file's stashed changes to the working directory and keep the stash",
+              blocked: conflicts.operation !== null ? OPERATION_IN_PROGRESS : undefined,
+              title: "Bring only this file's stashed changes to the working directory and keep the stash",
               onSelect: () => void applyStash(selectedStash.hash, renamePaths(menu.target)),
             },
           ]}
